@@ -134,6 +134,12 @@ th { font-size: 12px; color: var(--fg); font-weight: 700; background: var(--sunk
 tbody tr:hover td { background: var(--accent-soft); }
 td.n, th.n { text-align: right; }
 td.wrapcell { white-space: normal; min-width: 220px; }
+/* 가로 스크롤 없이 창 너비에 맞추는 표 (상품 상세 '최근 기록'): 긴 글자는 줄바꿈, 날짜·수량만 한 줄 */
+.tablebox.fit { overflow-x: hidden; }
+.tablebox.fit table { width: 100%; table-layout: fixed; }
+.tablebox.fit th, .tablebox.fit td { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; padding: 6px 8px; }
+.tablebox.fit td.n, .tablebox.fit th.n, .tablebox.fit td:first-child { white-space: nowrap; }
+.tablebox.fit col.c-date { width: 100px; } .tablebox.fit col.c-where { width: 30%; } .tablebox.fit col.c-qty { width: 76px; }
 tr:last-child td { border-bottom: 0; }
 td.neg { color: var(--bad); font-weight: 700; }
 td.pos { color: var(--ok); }
@@ -1782,7 +1788,7 @@ function openSku(code) {
     </div>
     <div id="sk-edit" hidden></div>
     <div class="small muted" style="font-weight:700;margin-bottom:6px">최근 기록</div>
-    <div class="tablebox" style="max-height:240px"><table>${recent.length ? '<thead><tr><th>날짜</th><th>무슨 일</th><th>창고</th><th class="n">수량</th></tr></thead><tbody>' +
+    <div class="tablebox fit" style="max-height:240px"><table>${recent.length ? '<colgroup><col class="c-date"><col><col class="c-where"><col class="c-qty"></colgroup><thead><tr><th>날짜</th><th>무슨 일</th><th>창고</th><th class="n">수량</th></tr></thead><tbody>' +
       recent.map(recRow).join('') + '</tbody>'
       : '<tbody><tr><td class="empty">아직 기록이 없어요</td></tr></tbody>'}</table></div>`;
   $('skumodal').hidden = false;
