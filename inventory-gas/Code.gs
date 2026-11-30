@@ -30,7 +30,7 @@ const TABS = {
   PHOTO: { name: '상품사진', head: ['상품키', '상품명', '사진', '수정시각'] },
   CONF: { name: '설정', head: ['항목', '값', '수정시각'] },
   QUOTE: { name: '견적서', head: ['견적번호', '견적일', '받는 곳', '합계(부가세포함)', '공급가액', '부가세', '내용(JSON)', '작성자', '작성시각'] },
-  ORDER: { name: '처리주문', head: ['상품주문번호', '출고일', '파일', '기록시각'] },
+  ORDER: { name: '처리주문', head: ['상품주문번호', '출고일', '파일', '기록시각', '기록묶음'] },   // 기록묶음 = 이 주문으로 생긴 입출고 기록 묶음 (기록을 지우면 같이 지움)
   // 클라우드 PC의 주문 수집 프로그램 → 연결 다리(Bridge)가 채우는 탭. 이 프로그램은 읽기만 함
   API: { name: 'API주문', head: ['상품주문번호', '채널', '계정', '주문일시', '주문상태', '클레임상태', '배송속성', '상품번호', '상품명', '옵션정보', '수량', '판매자관리코드', '옵션관리코드', '수정시각'] },
   UPLOAD: { name: '업로드', head: ['서명', '파일명', '차감수량', '기록시각', '기록자'] },
@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.11';
+const APP_VERSION = '2026-11-30.12';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -233,6 +233,7 @@ function rpc(fn, args) {
 function doGet() {
   try { mergeSkus_(); } catch (e) { /* 합치기 실패해도 화면은 열림 (다음에 다시 시도) */ }
   try { splitSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 (다음에 다시 시도) */ }
+  try { pruneOrphanMarks_(); } catch (e) { /* 정리 실패해도 화면은 열림 */ }
   return (loaderMode_() ? HtmlService.createHtmlOutput(L_html()) : HtmlService.createHtmlOutputFromFile('Index'))
     .setTitle('올투게더나우 재고관리')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -243,7 +244,7 @@ let BOOK_ = null;
 const SHEET_ = {};
 let LITE_ = false;
 // 탭 제목줄 점검은 프로그램이 바뀌었을 때 한 번만 (매번 하면 탭마다 읽기가 한 번씩 늘어남). 탭/열을 추가하면 이 값을 바꿀 것.
-const SCHEMA_VER = '2026-11-26';
+const SCHEMA_VER = '2026-11-30';
 let SCHEMA_OK_ = null;
 function schemaOk_() { if (SCHEMA_OK_ === null) SCHEMA_OK_ = PropertiesService.getScriptProperties().getProperty('SCHEMA') === SCHEMA_VER; return SCHEMA_OK_; }   // true면 getData가 사진을 빼고 보냄 (저장할 때마다 큰 사진을 다시 받지 않도록)
 function book_() {
@@ -382,11 +383,39 @@ function addMovesFast(list, batchLabel) {
 function deleteBatch(batch) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.MOVE);
-    const vals = rows_(TABS.MOVE);
+    const vals = rows_(TABS.MOVE), ats = new Set();
     for (let i = vals.length - 1; i >= 0; i--) {
-      if (str_(vals[i][7]) === batch || (!str_(vals[i][7]) && str_(vals[i][0]) === batch)) sh.deleteRow(i + 2);
+      if (str_(vals[i][7]) === batch || (!str_(vals[i][7]) && str_(vals[i][0]) === batch)) { ats.add(str_(vals[i][9])); sh.deleteRow(i + 2); }
     }
+    // 이 기록으로 '이미 뺀 주문'·'올린 파일'로 표시해 둔 것도 지움 → 같은 주문서를 다시 올릴 수 있음
+    dropMarks_((r, bcol, atcol) => str_(r[bcol]) === batch || (!str_(r[bcol]) && nearAt_(str_(r[atcol]), ats)));
     return getData();
+  });
+}
+/** 기록 시각이 거의 같은지 (같은 저장에서 나온 줄은 1~2초 안) */
+function nearAt_(at, ats) {
+  if (!at || !ats.size) return false;
+  if (ats.has(at)) return true;
+  const t = Date.parse(at.replace(' ', 'T'));
+  if (isNaN(t)) return false;
+  for (const a of ats) { const u = Date.parse(String(a).replace(' ', 'T')); if (!isNaN(u) && Math.abs(u - t) <= 2000) return true; }
+  return false;
+}
+/** 처리주문(기록묶음 5번째 칸, 시각 4번째)·업로드(기록묶음 6번째, 시각 4번째) 표시 중 조건에 맞는 줄 지우기 */
+function dropMarks_(match) {
+  [[TABS.ORDER, 4, 3], [TABS.UPLOAD, 5, 3]].forEach(([t, bcol, atcol]) => {
+    const sh = tab_(book_(), t), rows = rows_(t);
+    for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], bcol, atcol)) sh.deleteRow(i + 2);
+  });
+}
+/** 한 번만: 이미 지운 기록에 남아 있던 '이미 뺀 주문'·'올린 파일' 표시 정리 (예전엔 기록만 지워졌음) */
+function pruneOrphanMarks_() {
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty('PRUNE_MARKS_1')) return;
+  withLock_(() => {
+    const mv = rows_(TABS.MOVE), batches = new Set(mv.map((r) => str_(r[7])).filter(Boolean)), ats = new Set(mv.map((r) => str_(r[9])).filter(Boolean));
+    dropMarks_((r, bcol, atcol) => (str_(r[bcol]) ? !batches.has(str_(r[bcol])) : !nearAt_(str_(r[atcol]), ats)));
+    P.setProperty('PRUNE_MARKS_1', now_());
   });
 }
 function saveSkus(list) {
@@ -835,9 +864,10 @@ function autoNaverShip_(opt) {
   }).sort((a, b) => a.date.localeCompare(b.date));
   const units = list.filter((m) => m.qty < 0).reduce((a, m) => a - m.qty, 0);
   withLock_(() => {
-    const at = now_();
+    const at = now_(), batch = Utilities.getUuid().slice(0, 13);
+    list.forEach((m) => { m.batch = batch; });
     if (list.length) append_(TABS.MOVE, moveRows_(list, `${cp ? '쿠팡 자동 출고' : api ? '네이버 API 자동 출고' : '네이버 자동 출고'} (${from === yest ? yest : from + '~' + yest})`));
-    if (orderNos.length) append_(TABS.ORDER, orderNos.map((n) => [n.no, n.day, cp ? '쿠팡 자동 출고' : api ? '네이버 API' : '네이버 자동 출고', at]));
+    if (orderNos.length) append_(TABS.ORDER, orderNos.map((n) => [n.no, n.day, cp ? '쿠팡 자동 출고' : api ? '네이버 API' : '네이버 자동 출고', at, list.length ? batch : '']));
   });
   const log = { at: now_(), from, to: yest, units, moves: list.length, orders: rowsUsed, reversed, pending: pending.slice(0, 200), pendingCount: pending.length, tab: sheet.tab, source: cp ? 'coupang' : api ? 'api' : 'sheet', missing: (sheet.missing || []).slice(0, 20) };
   const save = cp ? { coupangAutoLog: JSON.stringify(log), coupangAutoLast: yest } : { naverAutoLog: JSON.stringify(log) };
@@ -908,10 +938,11 @@ function deleteMap(id) {
 /** 주문서 차감: 기록 + 새 연결 + 중복 방지용 서명을 한 번에 저장 */
 function applyUpload(list, newMaps, sig, file, label, orderNos, orderDay) {
   return withLock_(() => {
-    const at = now_();
-    if (orderNos && orderNos.length) append_(TABS.ORDER, orderNos.map((n) => (typeof n === 'object' ? [n.no, n.day || orderDay || '', file, at] : [n, orderDay || '', file, at])));
+    const at = now_(), batch = ((list || []).find((m) => m && m.batch) || {}).batch || Utilities.getUuid().slice(0, 13);
+    (list || []).forEach((m) => { m.batch = batch; });
+    if (orderNos && orderNos.length) append_(TABS.ORDER, orderNos.map((n) => (typeof n === 'object' ? [n.no, n.day || orderDay || '', file, at, batch] : [n, orderDay || '', file, at, batch])));
     append_(TABS.MOVE, moveRows_(list, label || '주문서 차감'));
-    append_(TABS.UPLOAD, [[sig, file, list.filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(Number(m.qty)), 0), at, me_()]]);
+    append_(TABS.UPLOAD, [[sig, file, list.filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(Number(m.qty)), 0), at, me_(), batch]]);
     upsertMaps_(newMaps, at);
     return getData();
   });

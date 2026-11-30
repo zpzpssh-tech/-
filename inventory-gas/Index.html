@@ -1136,7 +1136,7 @@ function api(fn, ...args) {
     S.fastQ = (S.fastQ || Promise.resolve()).then(() => apiRaw('runFast', fn, args)).catch(async (e) => {
       writeFail(e); toast('시트에 저장하지 못했습니다. 원래대로 다시 불러옵니다: ' + ((e && e.message) || e));
       try { await load(true); } catch (e2) { /* 무시 */ }
-    }).finally(() => { S.savingN--; if (typeof showSaving === 'function') showSaving(); });
+    }).finally(() => { S.savingN--; if (typeof showSaving === 'function') showSaving(); if (fn === 'deleteBatch') S.reloadAfter = true; if (!S.savingN && S.reloadAfter) { S.reloadAfter = false; load(true); } });   // 기록을 지우면 서버에서 '이미 뺀 주문' 표시도 지워지므로 다시 받아 옴
     return Promise.resolve(stateAsData());
   }
   return apiRaw(fn, ...args);
