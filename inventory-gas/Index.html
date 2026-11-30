@@ -1736,9 +1736,9 @@ function renderHome() {
     <div class="row"><span class="muted small grow">${S.memo.at ? `${esc(S.memo.at.slice(5, 16))} · ${esc((S.memo.by || '').split('@')[0])}` : '아직 메모가 없어요'}</span><button class="sm primary" id="hm-memo-save">저장</button></div></div>`);
 
   // 7) 최근 기록
-  const recent = S.moves.filter((m) => m.type !== 'fassto_in' && m.type !== 'cp_in').sort((a, b) => -cmpMove(a, b)).slice(0, 8);
+  const hx = xferIndex(), recent = S.moves.filter((m) => !xferHidden(m, hx)).sort((a, b) => -cmpMove(a, b)).slice(0, 8);
   const wRecent = widget('최근 기록', '', recent.length
-    ? `<table class="mini"><thead><tr><th>날짜</th><th>구분</th><th>상품</th><th class="n">수량</th><th>기록자</th></tr></thead><tbody>${recent.map((m) => { const sk = S.skus.get(m.sku) || {}; return `<tr data-sku="${esc(m.sku)}"><td>${esc(m.date.slice(5).replace('-', '/'))}</td><td>${esc(MOVE[m.type] || m.type)}${m.partner ? ` <span class="muted">${esc(m.partner)}</span>` : ''}</td><td>${esc(sk.name || m.sku)} <span class="muted">${esc(sk.option || '')}</span></td><td class="n ${m.qty < 0 ? 'neg' : 'pos'}">${signed(m.qty)}</td><td class="muted small">${esc((m.by || '').split('@')[0])}</td></tr>`; }).join('')}</tbody></table>`
+    ? `<table class="mini"><thead><tr><th>날짜</th><th>구분</th><th>상품</th><th class="n">수량</th><th>기록자</th></tr></thead><tbody>${recent.map((m) => { const sk = S.skus.get(m.sku) || {}; return `<tr data-sku="${esc(m.sku)}"><td>${esc(m.date.slice(5).replace('-', '/'))}</td><td>${esc(isXfer(m) ? xferWhere(m, hx) : MOVE[m.type] || m.type)}${m.partner ? ` <span class="muted">${esc(m.partner)}</span>` : ''}</td><td>${esc(sk.name || m.sku)} <span class="muted">${esc(sk.option || '')}</span></td>${moveQtyTd(m)}<td class="muted small">${esc((m.by || '').split('@')[0])}</td></tr>`; }).join('')}</tbody></table>`
     : '<div class="empty">아직 기록이 없어요.</div>', { span: true, flush: !!recent.length, more: 'history' });
 
   dash.innerHTML = startGuide + wStock + wPend + wMonth + wNeed + wChart + wMemo + wRecent;
@@ -1746,22 +1746,27 @@ function renderHome() {
 }
 
 /* ---------- 상품 상세 ---------- */
+/* 창고 이동(파스토·쿠팡 그로스)은 판매가 아니라 '이동': − 대신 'N 이동', 위치는 '본사창고 → 파스토' 한 줄 */
+const XFER_IN = { fassto_out: 'fassto_in', cp_out: 'cp_in' }, XFER_OUT = { fassto_in: 'fassto_out', cp_in: 'cp_out' };
+const isXfer = (m) => !!(XFER_IN[m.type] || XFER_OUT[m.type]);
+function xferIndex() { const ix = new Map(); for (const x of S.moves) if (x.batch && isXfer(x)) { if (!ix.has(x.batch)) ix.set(x.batch, []); ix.get(x.batch).push(x); } return ix; }
+function xferPair(m, ix) { const other = XFER_IN[m.type] || XFER_OUT[m.type]; return (ix.get(m.batch) || []).find((x) => x !== m && x.sku === m.sku && x.type === other && Math.abs(x.qty) === Math.abs(m.qty)); }
+const xferHidden = (m, ix) => !!(XFER_OUT[m.type] && xferPair(m, ix));   // 같은 상품의 들어온 쪽은 나간 쪽 줄에 합침
+function xferWhere(m, ix) {
+  const other = XFER_IN[m.type] || XFER_OUT[m.type], o = (ix.get(m.batch) || []).find((x) => x.type === other);
+  const there = o ? LOC[o.loc] || o.loc : XFER_IN[m.type] ? (m.type === 'fassto_out' ? LOC.fassto : '쿠팡 그로스') : LOC.hq;
+  return XFER_IN[m.type] ? `${LOC[m.loc] || m.loc} → ${there}` : `${there} → ${LOC[m.loc] || m.loc}`;
+}
+const moveName = (m) => (/^fassto_(in|out)$/.test(m.type) ? '파스토 이동' : /^cp_(in|out)$/.test(m.type) ? '쿠팡 그로스 이동' : MOVE[m.type] || m.type);
+const moveQtyTd = (m) => (isXfer(m) ? `<td class="n">${fmt(Math.abs(m.qty))} 이동</td>` : `<td class="n ${m.qty < 0 ? 'neg' : 'pos'}">${signed(m.qty)}</td>`);
 function openSku(code) {
   const s = S.skus.get(code); if (!s) return;
   const r = ledger(stockWin()).get(code) || {};
-  // 창고 이동은 한 줄로: '본사창고 → 파스토'. 같은 상품의 들어온 쪽(+) 줄은 나간 쪽 줄에 합침
-  const IN_OF = { fassto_out: 'fassto_in', cp_out: 'cp_in' }, OUT_OF = { fassto_in: 'fassto_out', cp_in: 'cp_out' };
-  const mine = S.moves.filter((m) => m.sku === code);
-  const pairOf = (m) => mine.find((x) => x !== m && x.batch && x.batch === m.batch && x.type === (IN_OF[m.type] || OUT_OF[m.type]) && Math.abs(x.qty) === Math.abs(m.qty));
-  const recent = mine.filter((m) => !(OUT_OF[m.type] && pairOf(m))).sort((a, b) => -cmpMove(a, b)).slice(0, 8);
-  const destOf = (m) => { const x = S.moves.find((y) => y.batch && y.batch === m.batch && y.type === IN_OF[m.type]); return x ? LOC[x.loc] || x.loc : (m.type === 'fassto_out' ? LOC.fassto : '쿠팡'); };
-  const srcOf = (m) => { const x = S.moves.find((y) => y.batch && y.batch === m.batch && y.type === OUT_OF[m.type]); return x ? LOC[x.loc] || x.loc : LOC.hq; };
+  const ix = xferIndex();
+  const recent = S.moves.filter((m) => m.sku === code && !xferHidden(m, ix)).sort((a, b) => -cmpMove(a, b)).slice(0, 8);
   const recRow = (m) => {
-    let where = LOC[m.loc] || '', qty = `<td class="n ${m.qty < 0 ? 'neg' : 'pos'}">${signed(m.qty)}</td>`, what = MOVE[m.type] || m.type;
-    if (IN_OF[m.type]) { where = `${LOC[m.loc] || ''} → ${destOf(m)}`; what = m.type === 'fassto_out' ? '파스토 이동' : '쿠팡 그로스 이동'; if (pairOf(m)) qty = `<td class="n">${fmt(Math.abs(m.qty))} 옮김</td>`; }
-    else if (OUT_OF[m.type]) { where = `${srcOf(m)} → ${LOC[m.loc] || ''}`; what = m.type === 'fassto_in' ? '파스토 이동' : '쿠팡 그로스 이동'; }
     const note = m.memo && !/^엑셀 재고 불러오기/.test(m.memo) ? `<div class="muted small">${esc(String(m.memo).slice(0, 60))}</div>` : '';
-    return `<tr><td>${esc(m.date)}</td><td>${esc(what)}${m.partner ? ' · ' + esc(m.partner) : ''}${note}</td><td>${esc(where)}</td>${qty}</tr>`;
+    return `<tr><td>${esc(m.date)}</td><td>${esc(moveName(m))}${m.partner ? ' · ' + esc(m.partner) : ''}${note}</td><td>${esc(isXfer(m) ? xferWhere(m, ix) : LOC[m.loc] || '')}</td>${moveQtyTd(m)}</tr>`;
   };
   $('sk-title').innerHTML = `${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.option || '')}</span>`;
   $('sk-body').innerHTML = `
@@ -2481,7 +2486,8 @@ function renderHistory() {
   if (!ts.options.length) ts.innerHTML = '<option value="">전체</option>' + Object.entries(MOVE).filter(([k]) => k !== 'fassto_in' && k !== 'cp_in').map(([k, v]) => `<option value="${k}">${k === 'fassto_out' ? '파스토 이동' : k === 'cp_out' ? '쿠팡 그로스 이동' : v}</option>`).join('');
   const t = $('hi-table');
   if (!ready()) { t.innerHTML = '<tr><td class="empty">불러오는 중…</td></tr>'; return; }
-  let list = historyRows();
+  const ix = xferIndex();
+  let list = historyRows().filter((m) => !xferHidden(m, ix));
   const more = list.length > S.histLimit; list = list.slice(0, S.histLimit);
   $('hi-more').hidden = !more;
   if (!list.length) { t.innerHTML = '<tr><td class="empty"><b>기록이 없습니다</b>\'입출고 기록\'이나 \'주문서 차감\'으로 첫 기록을 남겨 보세요.</td></tr>'; return; }
@@ -2493,9 +2499,9 @@ function renderHistory() {
       if (first && S.canWrite) act = S.confirmBatch === m.batch
         ? `<span class="confirm">이 묶음 ${S.moves.filter((x) => x.batch === m.batch).length}건 삭제? <button class="danger sm" data-delbatch="${esc(m.batch)}">삭제</button><button class="ghost" data-cancelbatch>취소</button></span>`
         : `<button class="ghost" data-askbatch="${esc(m.batch)}" title="같이 기록된 묶음 전체를 지웁니다">삭제</button>`;
-      return `<tr><td class="mono">${esc(m.date)}</td><td>${esc(MOVE[m.type] || m.type)}</td><td>${LOC[m.loc] || esc(m.loc)}</td>
+      return `<tr><td class="mono">${esc(m.date)}</td><td>${esc(moveName(m))}</td><td>${esc(isXfer(m) ? xferWhere(m, ix) : LOC[m.loc] || m.loc)}</td>
         <td><span class="code">${esc(m.sku)}</span> <span class="muted">${esc((S.skus.get(m.sku) || {}).name || '')}</span></td>
-        <td class="n ${m.qty < 0 ? 'neg' : 'pos'}">${signed(m.qty)}</td><td>${esc(m.partner || '')}</td><td class="n">${m.price && (m.type === 'rocket' || m.type === 'b2b') ? fmt(m.price) : ''}</td>
+        ${moveQtyTd(m)}<td>${esc(m.partner || '')}</td><td class="n">${m.price && (m.type === 'rocket' || m.type === 'b2b') ? fmt(m.price) : ''}</td>
         <td class="muted">${esc(m.memo || '')}</td><td class="muted small">${esc(m.by ? m.by.split('@')[0] : '')}</td><td>${act}</td></tr>`;
     }).join('') + '</tbody>';
 }
