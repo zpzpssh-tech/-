@@ -2084,8 +2084,14 @@ function readSheet(file, onRows, onErr) {
   reader.onload = () => {
     try {
       if (!window.XLSX) throw new Error('엑셀 읽기 도구를 불러오지 못했습니다. 새로고침해 주세요.');
-      const wb = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
-      onRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false }));
+      const wb = XLSX.read(new Uint8Array(reader.result), { type: 'array', cellStyles: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: true });
+      // 엑셀 필터로 숨긴 줄은 화면에 안 보이는 줄이라 빼고 읽음 (필터는 줄을 지우지 않고 숨기기만 해서 그냥 읽으면 다 들어옴)
+      const hid = ws['!rows'] || [], top = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
+      const keep = aoa.filter((r, i) => !(hid[top + i] && hid[top + i].hidden));
+      if (keep.length < aoa.length) setTimeout(() => toast(`엑셀에서 숨겨진(필터로 가린) 줄 ${fmt(aoa.length - keep.length)}개는 빼고 읽었습니다`), 300);
+      onRows(keep);
     } catch (e) {
       const enc = /password|encrypt|ECMA-376|CFB/i.test(String(e && e.message));
       onErr(enc ? '비밀번호가 걸린 엑셀이라 열 수 없습니다. 엑셀에서 열고 비밀번호 없이 다른 이름으로 저장한 뒤 올려 주세요.' : '파일을 읽지 못했습니다: ' + esc(e && e.message || e));
