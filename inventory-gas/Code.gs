@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.08';
+const APP_VERSION = '2026-11-30.09';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -683,15 +683,19 @@ function readCoupangSheets(list, from, to) {
       const v = sh.getDataRange().getDisplayValues(); if (v.length < 2) { missing.push(`${a.name} ${d.slice(5)}`); return; }
       tabs.push(`${a.name} ${d.slice(5)}`);
       const h = v[0].map(NORM_), ci = (n) => h.indexOf(n);
-      const cFull = ci('옵션명'), cName = ci('상품명'), cHow = ci('판매방식'), cQty = ci('판매량') >= 0 ? ci('판매량') : ci('수량');
+      const cFull = ci('옵션명'), cName = ci('상품명'), cHow = ci('판매방식'), cQty = ci('판매량') >= 0 ? ci('판매량') : ci('수량'), cView = ci('조회');
       if (cName < 0 || cQty < 0) return;
-      const agg = new Map();
+      const agg = new Map(), main = new Map();
       for (let i = 1; i < v.length; i++) {
         const r = v[i], q = num_(r[cQty]); if (!q) continue;
         const name = NORM_(r[cName]), full = cFull >= 0 ? NORM_(r[cFull]) : name, how = cHow >= 0 ? NORM_(r[cHow]) : '';
         const opt = full.indexOf(name) === 0 ? full.slice(name.length) : ', ' + full;
-        const k = [how, name, opt].join('¦'); agg.set(k, (agg.get(k) || 0) + q);
+        const k = [how, name, opt].join('¦');
+        // 로켓그로스는 같은 옵션이 여러 줄이면 반품 상품(쿠팡이 할인해서 파는 것)이 섞인 것 → 제일 많이 팔린 줄 하나만 우리 판매로 봄
+        if (/그로스/.test(how) && q > 0) { const m = main.get(k), vw = cView >= 0 ? num_(r[cView]) : 0; if (!m || q > m.q || (q === m.q && vw > m.vw)) main.set(k, { q, vw }); continue; }
+        agg.set(k, (agg.get(k) || 0) + q);
       }
+      for (const [k, m] of main) agg.set(k, (agg.get(k) || 0) + m.q);
       for (const [k, q] of agg) {
         if (!q) continue;   // 마이너스 = 그날 반품·취소가 더 많음 → 자동 출고에서 '반품 입고'로 되돌림
         const [how, name, opt] = k.split('¦');
