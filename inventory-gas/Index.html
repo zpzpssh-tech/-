@@ -2056,6 +2056,7 @@ const KW = {
   claim: ['클레임상태', '클레임 상태'],
   orderNo: ['상품주문번호', '주문번호'],
   attr: ['배송속성', '배송구분', '배송방법', '풀필먼트'],
+  loc: ['위치', '출고위치', '출고 위치', '출고창고', '창고'],   // 줄마다 어느 창고에서 빼는지 (본사창고 · 파스토 · 쿠팡 휴책 · 쿠팡 유큐어)
   price: ['입고단가', '매입단가', '매입가', '단가', '단가/UNIT COST', 'UNIT COST', '공급가', '원가'],
 };
 function guessCol(header, list) {
@@ -2098,7 +2099,7 @@ function upFromTable(name, aoa, day, source, day2) {
   }
   S.up = { file: name, source, header, rows,
     cName: guessCol(header, KW.name), cOpt: guessCol(header, KW.opt), cQty: guessCol(header, KW.qty), cPrice: -1,
-    cDate: guessCol(header, KW.date), cStatus: guessCol(header, KW.status), cClaim: guessCol(header, KW.claim), cNo: cNo0 >= 0 ? cNo0 : header.length - 1, cAttr: guessCol(header, KW.attr),
+    cDate: guessCol(header, KW.date), cStatus: guessCol(header, KW.status), cClaim: guessCol(header, KW.claim), cNo: cNo0 >= 0 ? cNo0 : header.length - 1, cAttr: guessCol(header, KW.attr), cLoc: guessCol(header, KW.loc),
     day, day2: day2 || day, noCancel: true, splitN: true, mode: 'out', cur: buyCur(), fx: S.fx || '', date: today(), loc: 'hq', pick: {}, mult: {}, remember: true, dupOk: false };
   renderUpload();
 }
@@ -2120,9 +2121,11 @@ function readOrders(file) {
     const header = (aoa[hi] || []).map((x, i) => norm(x) || `열 ${i + 1}`);
     S.up = { file: file.name, header, rows: aoa.slice(hi + 1).filter((r) => r.some((c) => norm(c))),
       cName: guessCol(header, KW.name), cOpt: guessCol(header, KW.opt), cQty: guessCol(header, KW.qty), cPrice: -1,
-      cDate: guessCol(header, KW.date), cStatus: guessCol(header, KW.status), cClaim: guessCol(header, KW.claim), cNo: guessCol(header, KW.orderNo), cAttr: guessCol(header, KW.attr),
+      cDate: guessCol(header, KW.date), cStatus: guessCol(header, KW.status), cClaim: guessCol(header, KW.claim), cNo: guessCol(header, KW.orderNo), cAttr: guessCol(header, KW.attr), cLoc: guessCol(header, KW.loc),
       day: daysAgo(1), day2: daysAgo(1), noCancel: true, splitN: true,
       mode: S.upMode, cur: buyCur(), fx: S.fx || '', date: today(), loc: 'hq', pick: {}, mult: {}, remember: true, dupOk: false };
+    // 날짜 범위 기본값 = 파일 안의 날짜 범위 (어제만 고정이면 여러 날 주문서를 올릴 때 매번 바꿔야 해서)
+    if (S.up.cDate >= 0) { const ds = S.up.rows.map((r) => dayOf(r[S.up.cDate])).filter(Boolean).sort(); if (ds.length) { S.up.day = ds[0]; S.up.day2 = ds[ds.length - 1]; } }
     renderUpload();
   }, (msg) => { S.up = null; $('up-body').innerHTML = `<div class="banner">${msg}</div>`; });
 }
@@ -2145,7 +2148,9 @@ function upRows() {
     if (filt && u.noCancel && /취소|반품|교환|환불/.test(`${u.cStatus >= 0 ? r[u.cStatus] : ''} ${u.cClaim >= 0 ? r[u.cClaim] : ''}`)) { st.cancel++; continue; }
     const no = u.cNo >= 0 ? norm(r[u.cNo]) : '';
     if (filt && no && S.orderDone.has(no)) { st.done++; continue; }
-    out.push({ r, no, day: rowDay, loc: filt && u.splitN && u.cAttr >= 0 && isNdelivery(r[u.cAttr]) ? 'fassto' : u.loc });
+    // 위치 칸이 있으면 그 줄은 그 창고에서 (예: 쿠팡 그로스 = 쿠팡 휴책/유큐어), 없으면 N배송 → 파스토 · 나머지 → 고른 창고
+    const lt = u.cLoc >= 0 ? norm(r[u.cLoc]) : '';
+    out.push({ r, no, day: rowDay, loc: lt ? locOf(lt, u.loc) : filt && u.splitN && u.cAttr >= 0 && isNdelivery(r[u.cAttr]) ? 'fassto' : u.loc });
   }
   u.stats = st;
   return out;
@@ -2243,7 +2248,10 @@ function updateUpload() {
       : `발송일 열을 찾지 못해 <b>모든 줄</b>을 뺍니다` + (st.done ? ` · 이미 뺀 주문 ${fmt(st.done)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '');
   }
   $('up-unres').innerHTML = m.unresolved ? `<b style="color:var(--bad)">아직 연결 안 된 ${m.unresolved}종류</b>의 SKU를 골라 주세요.` : '모두 연결됐습니다.';
-  $('up-total').innerHTML = `SKU ${fmt(m.per.size)}개 · 총 <b class="num">${fmt(m.total)}</b>개 ${u.mode === 'in' ? '입고' : '출고'} (${LOC[u.loc]})`;
+  const byLoc = {};   // 창고별 합계 (여러 창고가 섞여 있으면 나눠서 보여 줌)
+  for (const e of m.groups) { const r = upResolve(e); if (!r.sku || r.sku === '__skip') continue; const n = skuParts(r.sku).length; for (const [lk, q] of Object.entries(e.locQty || {})) { const l = lk.split('|')[0]; byLoc[l] = (byLoc[l] || 0) + q * r.mult * n; } }
+  const locTxt = Object.keys(byLoc).length > 1 ? Object.entries(byLoc).map(([l, q]) => `${LOC[l] || l} ${fmt(q)}`).join(' · ') : LOC[Object.keys(byLoc)[0] || u.loc];
+  $('up-total').innerHTML = `SKU ${fmt(m.per.size)}개 · 총 <b class="num">${fmt(m.total)}</b>개 ${u.mode === 'in' ? '입고' : '출고'} (${locTxt})`;
   $('up-dup').hidden = !m.dup;
   if (m.dup) $('up-dupwhen').textContent = m.dup.at;
   $('up-apply').disabled = !S.canWrite || !m.per.size || m.unresolved > 0 || (m.dup && !u.dupOk);
@@ -2329,7 +2337,7 @@ async function applyUpload() {
     }
   } else {
     list = [];
-    for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) { if (q <= 0) continue; const [l, dd] = lk.split('|'); list.push({ sku, loc: l, qty: -q, type: l === 'fassto' ? 'nsale' : 'ship', date: dd || date, memo: memo(p) + (dd ? ` · ${dd.slice(5)} 주문분` : '') }); }
+    for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) { if (q <= 0) continue; const [l, dd] = lk.split('|'); list.push({ sku, loc: l, qty: -q, type: l === 'fassto' ? 'nsale' : l === 'hck' || l === 'ycu' || l === 'coupang' ? 'csale' : 'ship', date: dd || date, memo: memo(p) + (dd ? ` · ${dd.slice(5)} 주문분` : '') }); }
     list.sort((a, b) => a.date.localeCompare(b.date));
     if (!list.length) { toast(dayMode ? '고른 날짜에 발송된 주문이 없습니다' : '뺄 수량이 없습니다'); return; }
   }
