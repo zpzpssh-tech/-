@@ -1138,22 +1138,24 @@ function loadLib(k) {
   });
   return LIBS_P[k];
 }
-const LOC = { hq: '본사창고', fassto: '파스토', pending: '입고예정' };
+const LOC = { hq: '본사창고', fassto: '파스토', coupang: '쿠팡(로켓그로스)', pending: '입고예정' };
 const MOVE = {
-  order: '발주 등록', inbound: '입고', fassto_out: '파스토 이동(출)', fassto_in: '파스토 이동(입)',
-  rocket: '로켓 출고', b2b: '거래처 출고', ship: '개별 출고', nsale: 'N배송 판매', return: '반품 입고', loss: '불량·폐기', adjust: '실사 조정',
+  order: '발주 등록', inbound: '입고', fassto_out: '파스토 이동(출)', fassto_in: '파스토 이동(입)', cp_out: '쿠팡 이동(출)', cp_in: '쿠팡 이동(입)',
+  rocket: '로켓 출고', b2b: '거래처 출고', ship: '개별 출고', nsale: 'N배송 판매', csale: '쿠팡 그로스 판매', return: '반품 입고', loss: '불량·폐기', adjust: '실사 조정',
 };
-const SALES = new Set(['rocket', 'b2b', 'ship', 'nsale']);
+const SALES = new Set(['rocket', 'b2b', 'ship', 'nsale', 'csale']);
 const FORMS = {
   inbound: { label: '입고', mode: 'qty', text: '공장 물건이 <b>본사창고에 도착</b>했을 때. 본사창고에 더해지고, 공장에 주문해 둔 \'오는 중\' 수량은 자동으로 줄어듭니다.' },
   order: { label: '발주 등록', mode: 'qty', text: '공장에 <b>생산 주문을 넣었을 때</b>. 아직 창고엔 없지만 \'오는 중\'으로 잡아 두면 같은 상품을 두 번 주문하는 실수를 막을 수 있어요.' },
   fassto: { label: '파스토 보내기', mode: 'qty', text: '본사창고에서 <b>파스토(N배송)로 옮길 때</b>. 판매가 아니라 창고 이동입니다: 본사창고 −, 파스토 +.' },
+  cpsend: { label: '쿠팡 그로스 보내기', mode: 'qty', text: '본사창고에서 <b>쿠팡 로켓그로스 센터로 보낼 때</b>. 판매가 아니라 창고 이동입니다: 본사창고 −, 쿠팡 +.' },
+  csale: { label: '쿠팡 재고 반영', mode: 'count', fixedLoc: 'coupang', text: '쿠팡 윙(로켓그로스 재고 현황)에 보이는 <b>판매 가능 재고를 그대로 입력</b>하세요. 줄어든 만큼은 쿠팡 그로스 판매로 기록됩니다.' },
   rocket: { label: '로켓 출고', mode: 'qty', price: 'sell', partner: '쿠팡 로켓배송', text: '쿠팡 <b>로켓 센터로 납품</b>할 때. 입고되면 쿠팡이 산 물건이라 본사창고에서 빼고 끝냅니다. 공급단가는 직전 납품가가 자동으로 들어갑니다.' },
   b2b: { label: '거래처 출고', mode: 'qty', price: 'sell', partner: '', text: '병원·센터·도매처 등 <b>거래처에 판매</b>할 때. 거래처와 상품을 고르면 <b>그 거래처에 직전에 판 단가</b>가 자동으로 들어가고, 처음이면 소매가/도매가 중 고르게 물어봅니다.' },
   nsale: { label: '파스토 재고 반영', mode: 'count', fixedLoc: 'fassto', text: '파스토 관리자 화면에 보이는 <b>현재 재고를 그대로 입력</b>하세요. 줄어든 만큼은 N배송 판매로, 늘어난 만큼은 조정으로 기록합니다. 주 1회 권장.' },
-  ship: { label: '개별 출고', mode: 'qty', locs: ['hq', 'fassto'], text: '주문서 없이 <b>직접 몇 개 보냈을 때</b> (지인 발송, 샘플, 협찬 등). 주문이 많으면 \'주문서 차감\' 탭이 편합니다.' },
+  ship: { label: '개별 출고', mode: 'qty', locs: ['hq', 'fassto', 'coupang'], text: '주문서 없이 <b>직접 몇 개 보냈을 때</b> (지인 발송, 샘플, 협찬 등). 주문이 많으면 \'주문서 차감\' 탭이 편합니다.' },
   return: { label: '반품 입고', mode: 'qty', text: '고객 반품이 <b>다시 팔 수 있는 상태로</b> 본사창고에 들어왔을 때.' },
-  loss: { label: '불량·폐기', mode: 'qty', locs: ['hq', 'fassto'], text: '불량, 파손, 분실로 <b>팔 수 없게 된 수량</b>.' },
+  loss: { label: '불량·폐기', mode: 'qty', locs: ['hq', 'fassto', 'coupang'], text: '불량, 파손, 분실로 <b>팔 수 없게 된 수량</b>.' },
   count: { label: '실사 맞추기', mode: 'count', locs: ['hq', 'pending'], text: '직접 세어 본 <b>실제 수량</b>을 입력하면 장부와의 차이를 조정으로 기록합니다.' },
 };
 const VIEWS = { home: '홈', stock: '재고', record: '입출고', upload: '엑셀 입출고', history: '기록', items: '상품·거래처', quote: '견적서', excel: '엑셀 불러오기/내보내기' };
@@ -1169,11 +1171,11 @@ const ICON = {
 const GROUPS = {
   in: { label: '입고', sub: '공장 물건 도착', icon: 'in', forms: ['inbound'] },
   out: { label: '출고', sub: '로켓 · 거래처 · 직접 발송 · 불량', icon: 'out', forms: ['rocket', 'b2b', 'ship', 'loss'] },
-  move: { label: '파스토 이동', sub: '본사창고 → 파스토 (판매 아님)', icon: 'move', forms: ['fassto'] },
-  count: { label: '재고 실사', sub: '창고 실사 · 파스토 재고 반영', icon: 'count', forms: ['count', 'nsale'] },
+  move: { label: '창고 이동', sub: '본사창고 → 파스토 · 쿠팡 그로스 (판매 아님)', icon: 'move', forms: ['fassto', 'cpsend'] },
+  count: { label: '재고 실사', sub: '창고 실사 · 파스토 · 쿠팡 재고 반영', icon: 'count', forms: ['count', 'nsale', 'csale'] },
   etc: { label: '기타', sub: '발주 등록 · 반품 입고', icon: 'etc', forms: ['order', 'return'] },
 };
-const SUBLABEL = { inbound: '공장 입고', rocket: '로켓 출고', b2b: '거래처 출고', ship: '개별 출고', loss: '불량·폐기', fassto: '파스토 이동', count: '창고 실사', nsale: '파스토 재고 반영', order: '발주 등록', return: '반품 입고' };
+const SUBLABEL = { inbound: '공장 입고', rocket: '로켓 출고', b2b: '거래처 출고', ship: '개별 출고', loss: '불량·폐기', fassto: '파스토 이동', cpsend: '쿠팡 그로스 보내기', csale: '쿠팡 재고 반영', count: '창고 실사', nsale: '파스토 재고 반영', order: '발주 등록', return: '반품 입고' };
 const groupOf = (form) => Object.keys(GROUPS).find((k) => GROUPS[k].forms.includes(form)) || 'in';
 
 const S = {
@@ -1197,7 +1199,7 @@ function ledger(win) {
   const m = new Map();
   const get = (code) => {
     let r = m.get(code);
-    if (!r) { const s = S.skus.get(code) || {}; r = { hq: 0, fassto: 0, pending: 0, avg: 0, base: baseCost(s), sold: 0, cogs: 0, sales: 0, pcogs: 0, adj: 0, inQty: 0, inAmt: 0 }; m.set(code, r); }
+    if (!r) { const s = S.skus.get(code) || {}; r = { hq: 0, fassto: 0, coupang: 0, pending: 0, avg: 0, base: baseCost(s), sold: 0, cogs: 0, sales: 0, pcogs: 0, adj: 0, inQty: 0, inAmt: 0 }; m.set(code, r); }
     return r;
   };
   for (const code of S.skus.keys()) get(code);
@@ -1210,8 +1212,8 @@ function ledger(win) {
     const firstCount = mv.type === 'adjust' && !counted.has(key); if (mv.type === 'adjust') counted.add(key);
     const opening = first || firstCount;
     if (mv.loc === 'pending') { r.pending += q; continue; }
-    if (mv.type === 'fassto_out' || mv.type === 'fassto_in') { if (r[mv.loc] !== undefined) r[mv.loc] += q; continue; }
-    const held = Math.max(r.hq + r.fassto, 0);
+    if (mv.type === 'fassto_out' || mv.type === 'fassto_in' || mv.type === 'cp_out' || mv.type === 'cp_in') { if (r[mv.loc] !== undefined) r[mv.loc] += q; continue; }
+    const held = Math.max(r.hq + r.fassto + r.coupang, 0);
     const cur = r.avg > 0 ? r.avg : r.base;
     if (q > 0) {
       const unit = mv.type === 'inbound' && mv.price > 0 ? mv.price : cur;
@@ -1233,14 +1235,14 @@ function ledger(win) {
     const lead = Number(s.lead) || 50, safety = Number(s.safety) || 0;
     r.unit = r.avg > 0 ? r.avg : r.base;
     r.daily = r.sold / win;
-    r.have = r.hq + r.fassto;
+    r.have = r.hq + r.fassto + r.coupang;
     r.avail = r.have + r.pending;
     r.value = Math.max(r.have, 0) * r.unit;
     r.point = Math.ceil(r.daily * lead + safety);
     r.days = r.daily > 0 ? r.have / r.daily : Infinity;
     const need = r.daily * (lead + 60) + safety - r.avail;
     r.suggest = need > 0 ? Math.ceil(need / 50) * 50 : 0;
-    r.started = seen.has(code + '|hq') || seen.has(code + '|fassto');
+    r.started = seen.has(code + '|hq') || seen.has(code + '|fassto') || seen.has(code + '|coupang');
     if (!r.started && r.have <= 0) r.status = 'nostock';
     else if (r.daily === 0 && r.avail > safety) r.status = 'none';
     else if (r.avail <= r.point) r.status = 'bad';
@@ -1282,12 +1284,13 @@ async function sheetSave(name, aoa) {
 }
 
 function renderLocs() {
-  let hq = 0, fa = 0, pe = 0, val = 0;
-  if (ready()) for (const r of ledger(stockWin()).values()) { hq += r.hq; fa += r.fassto; pe += r.pending; val += r.value; }
+  let hq = 0, fa = 0, cp = 0, pe = 0, val = 0;
+  if (ready()) for (const r of ledger(stockWin()).values()) { hq += r.hq; fa += r.fassto; cp += r.coupang; pe += r.pending; val += r.value; }
   const v = (n) => (ready() ? fmt(n) : '—');
   $('locs').innerHTML = `
     <div class="loc"><b>${v(hq)}</b><span>본사창고</span></div>
     <div class="loc"><b>${v(fa)}</b><span>파스토 (N배송)</span></div>
+    <div class="loc"><b>${v(cp)}</b><span>쿠팡 (로켓그로스)</span></div>
     <div class="loc"><b>${v(pe)}</b><span>오는 중</span></div>`;
 }
 
@@ -1320,7 +1323,7 @@ function stockCard({ code, s, r }) {
     <div class="cbig"><b>${fmt(r.have)}</b>개 있어요</div>
     <div class="gauge" aria-hidden="true"><i style="width:${pct}%"></i></div>
     <div class="cdays">${daysWord(r)}</div>
-    <div class="cloc">본사 ${fmt(r.hq)} · 파스토 ${fmt(r.fassto)}${r.pending ? ` · 오는 중 ${fmt(r.pending)}` : ''}</div>
+    <div class="cloc">본사 ${fmt(r.hq)} · 파스토 ${fmt(r.fassto)}${r.coupang ? ` · 쿠팡 ${fmt(r.coupang)}` : ''}${r.pending ? ` · 오는 중 ${fmt(r.pending)}` : ''}</div>
     ${(r.status === 'bad' || r.status === 'warn') && r.suggest ? `<div class="csug">추천 주문량 <b>${fmt(r.suggest)}개</b></div>` : ''}
   </button>`;
 }
@@ -1338,11 +1341,11 @@ function renderStock() {
   const rows = stockRows(S.stStatus, S.stPart, norm($('st-q').value).toLowerCase());
   if (S.stMode === 'card') { cards.innerHTML = rows.length ? rows.map(stockCard).join('') : '<div class="empty">조건에 맞는 상품이 없어요.</div>'; return; }
   const dd = (d) => (d === Infinity ? '—' : d > 999 ? '999+' : fmt(d));
-  t.innerHTML = `<thead><tr><th>상태</th><th>코드</th><th>상품</th><th class="n">본사창고</th><th class="n">파스토</th><th class="n">보유</th><th class="n">오는 중</th><th class="n">하루 평균 판매</th><th class="n">버틸 수 있는 날</th><th class="n">주문할 시점</th><th class="n">추천 주문량</th></tr></thead><tbody>` +
+  t.innerHTML = `<thead><tr><th>상태</th><th>코드</th><th>상품</th><th class="n">본사창고</th><th class="n">파스토</th><th class="n">쿠팡</th><th class="n">보유</th><th class="n">오는 중</th><th class="n">하루 평균 판매</th><th class="n">버틸 수 있는 날</th><th class="n">주문할 시점</th><th class="n">추천 주문량</th></tr></thead><tbody>` +
     (rows.length ? rows.map(({ code, s, r }) => `<tr data-sku="${esc(code)}" style="cursor:pointer">
       <td><span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span></td><td class="code">${esc(code)}</td>
       <td>${esc(s.name)} <span class="muted">${esc(s.option || '')}</span></td>
-      <td class="n ${r.hq < 0 ? 'neg' : ''}">${fmt(r.hq)}</td><td class="n ${r.fassto < 0 ? 'neg' : ''}">${fmt(r.fassto)}</td>
+      <td class="n ${r.hq < 0 ? 'neg' : ''}">${fmt(r.hq)}</td><td class="n ${r.fassto < 0 ? 'neg' : ''}">${fmt(r.fassto)}</td><td class="n ${r.coupang < 0 ? 'neg' : ''}">${fmt(r.coupang)}</td>
       <td class="n"><b>${fmt(r.have)}</b></td><td class="n">${r.pending ? fmt(r.pending) : '<span class="muted">0</span>'}</td>
       <td class="n">${r.daily ? r.daily.toFixed(1) : '<span class="muted">0</span>'}</td><td class="n">${dd(r.days)}일</td>
       <td class="n" title="보유+오는 중이 이 수량 아래로 내려가면 주문">${fmt(r.point)}개 이하</td>
@@ -1594,7 +1597,7 @@ function renderHome() {
     if (!m.date.startsWith(mo)) continue;
     if (m.type === 'inbound' && m.qty > 0 && m.loc !== 'pending') sum.in += m.qty;
     if (SALES.has(m.type) && m.qty < 0) { sum.out += -m.qty; if (m.type === 'rocket') sum.rocket += -m.qty; }
-    if (m.type === 'fassto_in') sum.mv += m.qty;
+    if (m.type === 'fassto_in' || m.type === 'cp_in') sum.mv += m.qty;
     if (m.type === 'return') sum.ret += m.qty;
     if ((m.type === 'loss' || m.type === 'adjust') && m.qty < 0) sum.loss += -m.qty;
   }
@@ -1622,7 +1625,7 @@ function renderHome() {
     <div class="row"><span class="muted small grow">${S.memo.at ? `${esc(S.memo.at.slice(5, 16))} · ${esc((S.memo.by || '').split('@')[0])}` : '아직 메모가 없어요'}</span><button class="sm primary" id="hm-memo-save">저장</button></div></div>`);
 
   // 7) 최근 기록
-  const recent = S.moves.filter((m) => m.type !== 'fassto_in').sort((a, b) => -cmpMove(a, b)).slice(0, 8);
+  const recent = S.moves.filter((m) => m.type !== 'fassto_in' && m.type !== 'cp_in').sort((a, b) => -cmpMove(a, b)).slice(0, 8);
   const wRecent = widget('최근 기록', '', recent.length
     ? `<table class="mini"><thead><tr><th>날짜</th><th>구분</th><th>상품</th><th class="n">수량</th><th>기록자</th></tr></thead><tbody>${recent.map((m) => { const sk = S.skus.get(m.sku) || {}; return `<tr data-sku="${esc(m.sku)}"><td>${esc(m.date.slice(5).replace('-', '/'))}</td><td>${esc(MOVE[m.type] || m.type)}${m.partner ? ` <span class="muted">${esc(m.partner)}</span>` : ''}</td><td>${esc(sk.name || m.sku)} <span class="muted">${esc(sk.option || '')}</span></td><td class="n ${m.qty < 0 ? 'neg' : 'pos'}">${signed(m.qty)}</td><td class="muted small">${esc((m.by || '').split('@')[0])}</td></tr>`; }).join('')}</tbody></table>`
     : '<div class="empty">아직 기록이 없어요.</div>', { span: true, flush: !!recent.length, more: 'history' });
@@ -1635,11 +1638,11 @@ function renderHome() {
 function openSku(code) {
   const s = S.skus.get(code); if (!s) return;
   const r = ledger(stockWin()).get(code) || {};
-  const recent = S.moves.filter((m) => m.sku === code && m.type !== 'fassto_in').sort((a, b) => -cmpMove(a, b)).slice(0, 8);
+  const recent = S.moves.filter((m) => m.sku === code && m.type !== 'fassto_in' && m.type !== 'cp_in').sort((a, b) => -cmpMove(a, b)).slice(0, 8);
   $('sk-title').innerHTML = `${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.option || '')}</span>`;
   $('sk-body').innerHTML = `
     <div class="small muted" style="margin-bottom:10px"><span class="code">${esc(code)}</span> · <span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span> ${daysWord(r)}</div>
-    <div class="locgrid"><div><b>${fmt(r.hq)}</b><span>본사창고</span></div><div><b>${fmt(r.fassto)}</b><span>파스토</span></div><div><b>${fmt(r.pending)}</b><span>오는 중</span></div></div>
+    <div class="locgrid"><div><b>${fmt(r.hq)}</b><span>본사창고</span></div><div><b>${fmt(r.fassto)}</b><span>파스토</span></div><div><b>${fmt(r.coupang)}</b><span>쿠팡</span></div><div><b>${fmt(r.pending)}</b><span>오는 중</span></div></div>
     <p class="small" style="margin:12px 0">하루 평균 <b>${r.daily ? r.daily.toFixed(1) : 0}개</b> 팔리고, 보유+오는 중이 <b>${fmt(r.point)}개</b> 아래로 내려가면 주문할 때예요.${(r.status === 'bad' || r.status === 'warn') && r.suggest ? ` 추천 주문량은 <b>${fmt(r.suggest)}개</b>입니다.` : ''}</p>
     <div class="qbtns" style="margin-bottom:12px">
       <button class="primary" data-quick="inbound" data-code="${esc(code)}">입고</button>
@@ -1947,6 +1950,8 @@ function buildMoves() {
       case 'return': add('hq', q, 'return'); break;
       case 'loss': add(loc, -q, 'loss'); break;
       case 'nsale': { const d = q - r.fassto; add('fassto', d, d < 0 ? 'nsale' : 'adjust'); break; }
+      case 'cpsend': add('hq', -q, 'cp_out'); add('coupang', q, 'cp_in'); break;
+      case 'csale': { const d = q - (r.coupang || 0); add('coupang', d, d < 0 ? 'csale' : 'adjust'); break; }
       case 'count': { const d = q - (r[loc] || 0); add(loc, d, 'adjust'); break; }
     }
   });
@@ -2308,13 +2313,13 @@ async function applyUpload() {
 /* ---------- 기록 내역 ---------- */
 function historyRows() {
   const q = norm($('hi-q').value).toLowerCase(), ty = $('hi-type').value, mo = $('hi-month').value;
-  const list = S.moves.filter((m) => (!ty || m.type === ty || (ty === 'fassto_out' && m.type === 'fassto_in')) && (!mo || m.date.startsWith(mo)) &&
+  const list = S.moves.filter((m) => (!ty || m.type === ty || (ty === 'fassto_out' && m.type === 'fassto_in') || (ty === 'cp_out' && m.type === 'cp_in')) && (!mo || m.date.startsWith(mo)) &&
     (!q || `${m.sku} ${skuLabel(m.sku)} ${m.memo || ''} ${m.partner || ''}`.toLowerCase().includes(q)));
   return list.sort((a, b) => -cmpMove(a, b));
 }
 function renderHistory() {
   const ts = $('hi-type');
-  if (!ts.options.length) ts.innerHTML = '<option value="">전체</option>' + Object.entries(MOVE).filter(([k]) => k !== 'fassto_in').map(([k, v]) => `<option value="${k}">${k === 'fassto_out' ? '파스토 이동' : v}</option>`).join('');
+  if (!ts.options.length) ts.innerHTML = '<option value="">전체</option>' + Object.entries(MOVE).filter(([k]) => k !== 'fassto_in' && k !== 'cp_in').map(([k, v]) => `<option value="${k}">${k === 'fassto_out' ? '파스토 이동' : k === 'cp_out' ? '쿠팡 그로스 이동' : v}</option>`).join('');
   const t = $('hi-table');
   if (!ready()) { t.innerHTML = '<tr><td class="empty">불러오는 중…</td></tr>'; return; }
   let list = historyRows();
@@ -2476,7 +2481,7 @@ function readImport(file) {
     renderImport();
   }, (msg) => { S.imp = null; $('im-body').innerHTML = `<div class="banner">${msg}</div>`; });
 }
-function locOf(v, dflt) { const s = norm(v); if (!s) return dflt; if (/파스토|fassto|n배송/i.test(s)) return 'fassto'; if (/본사|창고|hq/i.test(s)) return 'hq'; return dflt; }
+function locOf(v, dflt) { const s = norm(v); if (!s) return dflt; if (/쿠팡|로켓|coupang|rocket/i.test(s)) return 'coupang'; if (/파스토|fassto|n배송/i.test(s)) return 'fassto'; if (/본사|창고|hq/i.test(s)) return 'hq'; return dflt; }
 function impPlan() {
   const m = S.imp, c = m.col, cell = (r, f) => (c[f] >= 0 ? norm(r[c[f]]) : '');
   if (m.kind === 'rule') {
@@ -2549,7 +2554,7 @@ function renderImport() {
   body.innerHTML = `
     <p class="small muted" style="margin:0"><b>${esc(m.file)}</b> · ${fmt(m.rows.length)}줄. 열을 자동으로 맞췄습니다. 틀린 곳만 바꿔 주세요.</p>
     <div class="row">${Object.keys(def.fields).map(colSel).join('')}
-      ${m.kind === 'stock' ? `<label class="f">위치 열이 없거나 비면<select id="im-loc"><option value="hq"${m.loc === 'hq' ? ' selected' : ''}>본사창고</option><option value="fassto"${m.loc === 'fassto' ? ' selected' : ''}>파스토</option></select></label>
+      ${m.kind === 'stock' ? `<label class="f">위치 열이 없거나 비면<select id="im-loc"><option value="hq"${m.loc === 'hq' ? ' selected' : ''}>본사창고</option><option value="fassto"${m.loc === 'fassto' ? ' selected' : ''}>파스토</option><option value="coupang"${m.loc === 'coupang' ? ' selected' : ''}>쿠팡(로켓그로스)</option></select></label>
         <label class="f">기준일<input type="date" id="im-date" value="${esc(m.date)}"></label>` : ''}</div>
     ${missing.length ? `<div class="banner">${missing.map((f) => FNAME[f]).join(', ')} 열을 골라 주세요.</div>` : `<p style="margin:0">${summary}</p><div class="tablebox"><table>${preview}</table></div>`}
     <div class="row"><span class="grow"></span><button class="primary" id="im-go" ${canGo && S.canWrite ? '' : 'disabled'}>불러오기</button></div>`;
@@ -2569,8 +2574,8 @@ async function runImport() {
 const EXPORTS = {
   stock: { label: '재고 현황', desc: 'SKU별 위치 재고, 판매속도, 발주 제안', aoa() {
     const st = ledger(stockWin());
-    return [['코드', '상품명', '부위', '옵션', '본사창고', '파스토', '보유', '입고예정', '하루판매', '남은일수', '발주점', '제안수량', '상태'],
-      ...[...st].map(([code, r]) => { const s = S.skus.get(code) || {}; return [code, s.name, s.part, s.option, r.hq, r.fassto, r.have, r.pending, +r.daily.toFixed(2), r.days === Infinity ? '' : Math.round(r.days), r.point, (r.status === 'bad' || r.status === 'warn') ? r.suggest : '', STATUS[r.status][1]]; })];
+    return [['코드', '상품명', '부위', '옵션', '본사창고', '파스토', '쿠팡', '보유', '입고예정', '하루판매', '남은일수', '발주점', '제안수량', '상태'],
+      ...[...st].map(([code, r]) => { const s = S.skus.get(code) || {}; return [code, s.name, s.part, s.option, r.hq, r.fassto, r.coupang, r.have, r.pending, +r.daily.toFixed(2), r.days === Infinity ? '' : Math.round(r.days), r.point, (r.status === 'bad' || r.status === 'warn') ? r.suggest : '', STATUS[r.status][1]]; })];
   } },
   history: { label: '기록 내역', desc: '기록 내역 탭의 검색·필터 그대로', aoa() {
     return [['날짜', '종류', '위치', '코드', '상품명', '수량', '거래처', '단가', '메모', '기록자', '기록시각'],
@@ -2591,6 +2596,7 @@ const EXPORTS = {
       const r = st.get(s.code) || {};
       rows.push([s.code, s.name, s.option, '본사창고', r.hq || 0, '']);
       if (r.fassto) rows.push([s.code, s.name, s.option, '파스토', r.fassto, '']);
+      if (r.coupang) rows.push([s.code, s.name, s.option, '쿠팡', r.coupang, '']);
     }
     return [['코드', '상품명', '옵션', '위치', '장부수량', '실사수량'], ...rows];
   } },
