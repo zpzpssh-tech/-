@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.18';
+const APP_VERSION = '2026-11-30.19';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -168,7 +168,7 @@ function mergeSkus_() {
           if (changed) rng.setValues(v);
         });
         const now = rows_(TABS.SKU);
-        for (let i = now.length - 1; i >= 0; i--) if (m.from.includes(up(now[i]))) sh.deleteRow(i + 2);
+        for (let i = now.length - 1; i >= 0; i--) if (m.from.includes(up(now[i]))) delRow_(sh, i + 2);
       }
       P.setProperty('MERGED_' + m.id, now_());
     });
@@ -212,7 +212,7 @@ function splitSkus_() {
           const r = rows[i], text = textCol >= 0 ? str_(r[textCol]) : str_(r[1]) + ' ' + str_(r[2]);
           const c = conv(r[skuCol], text, num_(r[multCol]) || 1);
           if (!c) continue;
-          if (c === 'drop') { sh.deleteRow(i + 2); continue; }
+          if (c === 'drop') { delRow_(sh, i + 2); continue; }
           sh.getRange(i + 2, skuCol + 1, 1, 2).setValues([[c.sku, c.mult]]);
           if (t === TABS.RULE) { const memo = str_(r[5]); if (!/배수고정/.test(memo)) sh.getRange(i + 2, 6).setValue(('배수고정 ' + memo).trim()); }
         }
@@ -296,6 +296,21 @@ function append_(t, rows) {
   rng.setNumberFormat('@');
   rng.setValues(rows.map((r) => { const o = r.map((c) => (c === null || c === undefined ? '' : String(c))); while (o.length < w) o.push(''); return o; }));
 }
+/** 줄 지우기. 구글 시트는 '제목 줄 빼고 남은 줄을 전부' 지우는 것을 거부함 → 그럴 땐 빈 줄을 하나 더 만들어 두고 지움.
+ * 여러 줄은 붙어 있는 줄끼리 묶어서 한 번에 지움 (빠름) */
+function delRows_(sh, rows) {
+  const list = [...new Set(rows)].sort((a, b) => b - a);
+  if (!list.length) return;
+  const keep = Math.max(1, sh.getFrozenRows());
+  if (sh.getMaxRows() - keep <= list.length) sh.insertRowsAfter(sh.getMaxRows(), 1);
+  for (let i = 0; i < list.length;) {
+    let j = i; while (j + 1 < list.length && list[j + 1] === list[j] - 1) j++;
+    const start = list[j], n = j - i + 1;
+    if (n === 1) sh.deleteRow(start); else sh.deleteRows(start, n);
+    i = j + 1;
+  }
+}
+const delRow_ = (sh, row) => delRows_(sh, [row]);
 function putRow_(t, rowIndex0, row) {
   const r = tab_(book_(), t).getRange(rowIndex0 + 2, 1, 1, row.length);
   r.setNumberFormat('@');
@@ -386,10 +401,11 @@ function addMovesFast(list, batchLabel) {
 function deleteBatch(batch) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.MOVE);
-    const vals = rows_(TABS.MOVE), ats = new Set();
+    const vals = rows_(TABS.MOVE), ats = new Set(), del = [];
     for (let i = vals.length - 1; i >= 0; i--) {
-      if (str_(vals[i][7]) === batch || (!str_(vals[i][7]) && str_(vals[i][0]) === batch)) { ats.add(str_(vals[i][9])); sh.deleteRow(i + 2); }
+      if (str_(vals[i][7]) === batch || (!str_(vals[i][7]) && str_(vals[i][0]) === batch)) { ats.add(str_(vals[i][9])); del.push(i + 2); }
     }
+    delRows_(sh, del);
     // 이 기록으로 '이미 뺀 주문'·'올린 파일'로 표시해 둔 것도 지움 → 같은 주문서를 다시 올릴 수 있음
     dropMarks_((r, bcol, atcol) => str_(r[bcol]) === batch || (!str_(r[bcol]) && nearAt_(str_(r[atcol]), ats)));
     return getData();
@@ -408,7 +424,8 @@ function nearAt_(at, ats) {
 function dropMarks_(match) {
   [[TABS.ORDER, 4, 3], [TABS.UPLOAD, 5, 3]].forEach(([t, bcol, atcol]) => {
     const sh = tab_(book_(), t), rows = rows_(t);
-    for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], bcol, atcol)) sh.deleteRow(i + 2);
+    const del = []; for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], bcol, atcol)) del.push(i + 2);
+    delRows_(sh, del);
   });
 }
 /** 기록이 없어진 '이미 뺀 주문'·'올린 파일' 표시 정리 (지운 기록·저장 도중 실패한 기록의 남은 표시). 화면을 열 때 최대 1시간에 한 번 */
@@ -469,11 +486,11 @@ function deleteSku(code) {
     if (used) throw new Error(`${code}는 입출고 기록이 ${used}건 있어서 지울 수 없습니다. 수정에서 '사용 중' 체크를 풀어 숨겨 주세요.`);
     const sh = tab_(book_(), TABS.SKU);
     const vals = rows_(TABS.SKU);
-    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]).toUpperCase() === code) sh.deleteRow(i + 2);
+    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]).toUpperCase() === code) delRow_(sh, i + 2);
     // 이 SKU로 연결해 둔 주문서 연결도 함께 정리
     const msh = tab_(book_(), TABS.MAP);
     const mv = rows_(TABS.MAP);
-    for (let i = mv.length - 1; i >= 0; i--) if (str_(mv[i][2]).toUpperCase() === code) msh.deleteRow(i + 2);
+    for (let i = mv.length - 1; i >= 0; i--) if (str_(mv[i][2]).toUpperCase() === code) delRow_(msh, i + 2);
     return getData();
   });
 }
@@ -492,7 +509,7 @@ function deletePartner(name) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.PARTNER);
     const vals = rows_(TABS.PARTNER);
-    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === name) sh.deleteRow(i + 2);
+    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === name) delRow_(sh, i + 2);
     return getData();
   });
 }
@@ -527,7 +544,7 @@ function deleteRule(id) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.RULE);
     const vals = rows_(TABS.RULE);
-    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === id) sh.deleteRow(i + 2);
+    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === id) delRow_(sh, i + 2);
     return getData();
   });
 }
@@ -604,7 +621,7 @@ function deletePhoto(key) {
     const sh = tab_(book_(), TABS.PHOTO);
     const del = new Set([].concat(key));
     const keys = photoKeys_();
-    for (let i = keys.length - 1; i >= 0; i--) if (del.has(keys[i])) sh.deleteRow(i + 2);
+    for (let i = keys.length - 1; i >= 0; i--) if (del.has(keys[i])) delRow_(sh, i + 2);
     return { ok: true, key: key };
   });
 }
@@ -629,7 +646,7 @@ function deleteConf(key) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.CONF);
     const vals = rows_(TABS.CONF);
-    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === key) sh.deleteRow(i + 2);
+    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === key) delRow_(sh, i + 2);
     return getData();
   });
 }
@@ -647,7 +664,7 @@ function deleteQuote(no) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.QUOTE);
     const vals = rows_(TABS.QUOTE);
-    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === no) sh.deleteRow(i + 2);
+    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === no) delRow_(sh, i + 2);
     return getData();
   });
 }
@@ -934,7 +951,7 @@ function deleteMap(id) {
   return withLock_(() => {
     const sh = tab_(book_(), TABS.MAP);
     const vals = rows_(TABS.MAP);
-    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === id) sh.deleteRow(i + 2);
+    for (let i = vals.length - 1; i >= 0; i--) if (str_(vals[i][0]) === id) delRow_(sh, i + 2);
     return getData();
   });
 }
