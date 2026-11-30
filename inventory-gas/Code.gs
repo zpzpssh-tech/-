@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.16';
+const APP_VERSION = '2026-11-30.17';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -344,7 +344,7 @@ function getData() {
     at: str_(r[9]), by: str_(r[10]), partner: str_(r[11]), price: num_(r[12]), usd: num_(r[13]), fx: num_(r[14]),
   }));
   const maps = rows_(TABS.MAP).filter((r) => str_(r[0])).map((r) => ({ id: str_(r[0]), key: str_(r[1]), sku: str_(r[2]), mult: num_(r[3]) || 1 }));
-  const uploads = rows_(TABS.UPLOAD).filter((r) => str_(r[0])).map((r) => ({ sig: str_(r[0]), file: str_(r[1]), units: num_(r[2]), at: str_(r[3]) }));
+  const uploads = rows_(TABS.UPLOAD).filter((r) => str_(r[0])).map((r) => ({ sig: str_(r[0]), file: str_(r[1]), units: num_(r[2]), at: str_(r[3]), batch: str_(r[5]) }));
   const rules = rows_(TABS.RULE).filter((r) => str_(r[0]) && str_(r[3])).map((r) => ({ id: str_(r[0]), name: str_(r[1]), opt: str_(r[2]), sku: str_(r[3]).toUpperCase(), mult: num_(r[4]) || 1, memo: str_(r[5]) }));
   const mr = rows_(TABS.MEMO)[0] || [];
   const memo = { text: str_(mr[0]), at: str_(mr[1]), by: str_(mr[2]) };
@@ -357,9 +357,10 @@ function getData() {
   // 이미 재고에서 뺀 주문번호 (최근 것만 보내도 충분: 최대 2만 건)
   const orderRows = rows_(TABS.ORDER).slice(-20000);
   const orderDone = orderRows.map((r) => str_(r[0])).filter(Boolean);
+  const orderBatch = {}; orderRows.forEach((r) => { if (str_(r[0]) && str_(r[4])) orderBatch[str_(r[0])] = str_(r[4]); });   // 주문번호 → 기록 묶음 (기록 지우면 화면에서도 바로 풀기)
   const orderDays = {}; orderRows.forEach((r) => { const d = str_(r[1]); if (d) orderDays[d] = (orderDays[d] || 0) + 1; });
   if (!LITE_ && !schemaOk_()) { PropertiesService.getScriptProperties().setProperty('SCHEMA', SCHEMA_VER); SCHEMA_OK_ = true; }
-  return { skus, partners, moves, maps, uploads, rules, memo, conf, quotes, photos, photoNames, orderDone, orderDays, baseRules: BASE_RULES, appVersion: APP_VERSION, me: me_(), sheetUrl: book_().getUrl(), appUrl: appUrl_() };
+  return { skus, partners, moves, maps, uploads, rules, memo, conf, quotes, photos, photoNames, orderDone, orderDays, orderBatch, baseRules: BASE_RULES, appVersion: APP_VERSION, me: me_(), sheetUrl: book_().getUrl(), appUrl: appUrl_() };
 }
 
 /* ---------- 쓰기 ---------- */

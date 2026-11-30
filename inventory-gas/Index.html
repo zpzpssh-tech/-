@@ -1067,7 +1067,12 @@ const INSTANT = {
     if (used) throw new Error(`${code}는 입출고 기록이 ${used}건 있어서 지울 수 없습니다. 수정에서 '사용 중' 체크를 풀어 숨겨 주세요.`);
     S.skus.delete(code); for (const [k, m] of S.maps) if (String(m.sku).toUpperCase() === code) S.maps.delete(k);
   },
-  deleteBatch(b) { S.moves = S.moves.filter((m) => (m.batch || m.id) !== b); },
+  deleteBatch(b) {
+    S.moves = S.moves.filter((m) => (m.batch || m.id) !== b);
+    // 이 기록으로 '이미 뺀 주문'·'올린 파일'로 표시했던 것도 화면에서 바로 풀어 줌 (서버에서도 같이 지움) → 바로 다시 올릴 수 있음
+    for (const [no, bb] of S.orderBatch || []) if (bb === b) { S.orderDone.delete(no); S.orderBatch.delete(no); }
+    for (const [sig, u] of S.uploads) if (u.batch === b) S.uploads.delete(sig);
+  },
   savePartner(p, oldName) {
     const name = String(p.name || '').trim(); if (!name) throw new Error('거래처 이름을 적어 주세요');
     if (oldName && oldName !== name) S.partners.delete(oldName);
@@ -1095,8 +1100,10 @@ const INSTANT = {
   addMoves(list, label) { addLocalMoves(list, label); },
   applyUpload(list, newMaps, sig, file, label, orderNos, orderDay) {
     addLocalMoves(list, label || '주문서 차감');
-    for (const n of orderNos || []) { const no = typeof n === 'object' ? n.no : n, day = (typeof n === 'object' ? n.day : '') || orderDay || ''; if (!no) continue; S.orderDone.add(no); if (day) S.orderDays[day] = (S.orderDays[day] || 0) + 1; }
-    S.uploads.set(sig, { sig, file, units: (list || []).filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(Number(m.qty)), 0), at: nowText() });
+    const bt = ((list || []).find((m) => m.batch) || {}).batch || '';
+    if (!S.orderBatch) S.orderBatch = new Map();
+    for (const n of orderNos || []) { const no = typeof n === 'object' ? n.no : n, day = (typeof n === 'object' ? n.day : '') || orderDay || ''; if (!no) continue; S.orderDone.add(no); if (bt) S.orderBatch.set(no, bt); if (day) S.orderDays[day] = (S.orderDays[day] || 0) + 1; }
+    S.uploads.set(sig, { sig, file, units: (list || []).filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(Number(m.qty)), 0), at: nowText(), batch: bt });
     INSTANT.saveMaps(newMaps);
   },
   editSku(oldCode, s) {
@@ -1136,7 +1143,7 @@ function addLocalMoves(list, label) {
 // 지금 화면 데이터를 서버 응답 모양으로 (applyData에 그대로 넣을 수 있게)
 function stateAsData() {
   return { skus: [...S.skus.values()], partners: [...S.partners.values()], moves: S.moves, maps: [...S.maps.values()], uploads: [...S.uploads.values()], rules: S.rules, baseRules: S.baseRules,
-    memo: S.memo, conf: S.conf, quotes: S.quotes, orderDone: [...S.orderDone], orderDays: S.orderDays, me: S.me, appUrl: S.appUrl, appVersion: (($('app-ver') || {}).textContent || '').replace(/^버전\s*/, '').replace(/ ⚠.*$/, '') || undefined };
+    memo: S.memo, conf: S.conf, quotes: S.quotes, orderDone: [...S.orderDone], orderDays: S.orderDays, orderBatch: Object.fromEntries(S.orderBatch || []), me: S.me, appUrl: S.appUrl, appVersion: (($('app-ver') || {}).textContent || '').replace(/^버전\s*/, '').replace(/ ⚠.*$/, '') || undefined };
 }
 function api(fn, ...args) {
   if (INSTANT[fn] && ready() && !S.stale) {
@@ -2794,6 +2801,7 @@ function applyData(d, fromCache) {
   S.rules = d.rules || [];
   if (d.baseRules) S.baseRules = d.baseRules;
   S.orderDone = new Set(d.orderDone || []);
+  S.orderBatch = new Map(Object.entries(d.orderBatch || {}));
   S.orderDays = d.orderDays || {};
   try { S.autoLog = JSON.parse((d.conf || {}).naverAutoLog || 'null'); } catch (e) { S.autoLog = null; }
   try { S.cpAutoLog = JSON.parse((d.conf || {}).coupangAutoLog || 'null'); } catch (e) { S.cpAutoLog = null; }
