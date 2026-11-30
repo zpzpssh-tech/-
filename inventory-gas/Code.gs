@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.19';
+const APP_VERSION = '2026-11-30.20';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -370,7 +370,9 @@ function getData() {
   rows_(TABS.CONF).forEach((r) => { if (str_(r[0])) conf[str_(r[0])] = String(r[1] === null || r[1] === undefined ? '' : r[1]); });
   const quotes = rows_(TABS.QUOTE).filter((r) => str_(r[0])).map((r) => ({ no: str_(r[0]), date: str_(r[1]), to: str_(r[2]), total: num_(r[3]), body: String(r[6] || ''), by: str_(r[7]), at: str_(r[8]) }));
   // 이미 재고에서 뺀 주문번호 (최근 것만 보내도 충분: 최대 2만 건)
-  const orderRows = rows_(TABS.ORDER).slice(-20000);
+  // 기록 묶음이 지워진 표시(남은 찌꺼기)는 무시 → 지운 주문은 바로 다시 올릴 수 있음
+  const liveB = new Set(moves.map((m) => m.batch).filter(Boolean));
+  const orderRows = rows_(TABS.ORDER).slice(-20000).filter((r) => !str_(r[4]) || liveB.has(str_(r[4])));
   const orderDone = orderRows.map((r) => str_(r[0])).filter(Boolean);
   const orderBatch = {}; orderRows.forEach((r) => { if (str_(r[0]) && str_(r[4])) orderBatch[str_(r[0])] = str_(r[4]); });   // 주문번호 → 기록 묶음 (기록 지우면 화면에서도 바로 풀기)
   const orderDays = {}; orderRows.forEach((r) => { const d = str_(r[1]); if (d) orderDays[d] = (orderDays[d] || 0) + 1; });
@@ -830,7 +832,8 @@ function autoNaverShip_(opt) {
   const cPno = col(['상품번호']), cName = col(['상품명', '노출상품명', '등록상품명', '제품명', '품명']), cOpt = col(['옵션정보', '등록옵션명', '노출옵션명', '옵션명', '옵션']), cQty = col(['수량', '구매수(수량)', '주문수량', '구매수량']);
   const cNo = col(['상품주문번호']), cAttr = col(['배송속성', '배송구분', '배송방법']), cCode1 = col(['판매자관리코드']), cCode2 = col(['옵션관리코드']), cLoc = head.indexOf('위치');
   if (cDate < 0 || cName < 0 || cQty < 0) throw new Error('주문일시·상품명·수량 열을 찾지 못했습니다.');
-  const done = new Set(rows_(TABS.ORDER).map((r) => str_(r[0])));
+  const liveB = new Set(rows_(TABS.MOVE).map((r) => str_(r[7])).filter(Boolean));
+  const done = new Set(rows_(TABS.ORDER).filter((r) => !str_(r[4]) || liveB.has(str_(r[4]))).map((r) => str_(r[0])));   // 기록 묶음이 지워진 표시는 무시
   const skus = new Set(rows_(TABS.SKU).map((r) => str_(r[0]).toUpperCase()).filter(Boolean));
   const maps = new Map(rows_(TABS.MAP).filter((r) => str_(r[0])).map((r) => [str_(r[0]), { sku: str_(r[2]), mult: num_(r[3]) || 1 }]));
   const rules = rows_(TABS.RULE).filter((r) => str_(r[0]) && str_(r[3])).map((r) => ({ name: str_(r[1]).toLowerCase(), opt: str_(r[2]).toLowerCase(), sku: str_(r[3]).toUpperCase(), mult: num_(r[4]) || 1, fix: /배수고정/.test(str_(r[5])) })).concat(baseRules_());
