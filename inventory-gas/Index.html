@@ -2163,17 +2163,32 @@ function upGroups() {
   }
   return [...g.values()].sort((a, b) => b.qty - a.qty);
 }
-const words = (s) => norm(s).toLowerCase().split(' ').filter(Boolean);
+const words = (s) => norm(s).toLowerCase().split(' ').filter(Boolean).map((w) => w.replace(/_/g, ' '));   // '_' = 띄어쓰기 (예: 선택:_우)
+// 묶음 SKU: 'A+B' = 주문 1개에 A 1개 + B 1개 (예: 양쪽 = 왼쪽+오른쪽)
+const skuParts = (v) => String(v || '').split('+').map((x) => x.trim()).filter(Boolean);
+const skuOk = (v) => { const ps = skuParts(v); return ps.length > 0 && ps.every((x) => S.skus.has(x)); };
+/** 왼쪽·오른쪽 SKU 짝 (양쪽 주문용): [{ v: 'X-LT+X-RT', label }] */
+function lrPairs() {
+  const out = [];
+  for (const s of S.skus.values()) {
+    const m = s.code.match(/^(.*)-(LT|L|LH)$/); if (!m || !/왼/.test(s.option || '')) continue;
+    const rt = m[1] + '-' + { LT: 'RT', L: 'R', LH: 'RH' }[m[2]];
+    if (!S.skus.has(rt)) continue;
+    out.push({ v: s.code + '+' + rt, label: `${m[1]} · ${s.name} ${(s.option || '').replace(/\s*왼\S*/, '')} 양쪽 (왼+오 1개씩)`.replace(/\s+/g, ' ') });
+  }
+  return out.sort((a, b) => a.v.localeCompare(b.v));
+}
+const skuText = (v) => skuParts(v).length > 1 ? skuParts(v).join(' + ') : v;
 function matchRule(name, opt) {
   const n = norm(name).toLowerCase(), o = norm(opt).toLowerCase();
-  const hit = (r) => S.skus.has(r.sku) && (r.name || r.opt) && words(r.name).every((w) => n.includes(w)) && words(r.opt).every((w) => o.includes(w));
+  const hit = (r) => skuOk(r.sku) && (r.name || r.opt) && words(r.name).every((w) => n.includes(w)) && words(r.opt).every((w) => o.includes(w));
   const mine = S.rules.find(hit); if (mine) return mine;
   // 내 규칙에 없으면 프로그램에 들어 있는 기본 네이버 규칙으로 (배수는 적힌 그대로)
   const b = (S.baseRules || []).find((r) => hit({ sku: r[2], name: r[0], opt: r[1] }));
   return b ? { sku: b[2], mult: b[3], memo: '배수고정 (기본 규칙)', base: true } : null;
 }
 /** 매칭 규칙의 배수: 메모에 '배수고정'이 있으면 적힌 배수 그대로(1쌍=재고 1 같은 상품), 아니면 2 이상만 쓰고 1이면 옵션 글자로 짐작 */
-function ruleMult(rule, guess) { return rule.mult > 1 || /배수고정/.test(rule.memo || '') ? (rule.mult || 1) : guess; }
+function ruleMult(rule, guess) { return rule.mult > 1 || /배수고정/.test(rule.memo || '') || skuParts(rule.sku).length > 1 ? (rule.mult || 1) : guess; }   // 양쪽 묶음(A+B)은 적힌 배수 그대로
 /** 옵션 글자로 실제 개수 짐작: 한쪽·한팔·1p = 1개 · 1쌍·양쪽·양팔 = 2개 · 2쌍 = 4개 · 3p/3개 = 3개 (연결표에 저장된 배수가 있으면 그게 우선) */
 function packMult(name, opt) {
   const f = (t) => {
@@ -2195,7 +2210,9 @@ function upResolve(e) {
   const guess = packMult(e.name, e.opt);   // 한쪽 1개 · 1쌍 2개
   const base = mapped || (rule ? { sku: rule.sku, mult: ruleMult(rule, guess) } : null);
   const sku = u.pick[e.key] ?? (base ? base.sku : '');
-  const mult = u.mult[e.key] ?? (base ? base.mult : guess);
+  // 직접 고른 SKU가 양쪽 묶음이면, '양쪽' 글자로 짐작한 2개를 왼·오 1개씩으로 나눔
+  const n = skuParts(sku).length, auto = base && base.sku === sku ? base.mult : n > 1 ? Math.max(1, Math.round(guess / n)) : base && !u.pick[e.key] ? base.mult : guess;
+  const mult = u.mult[e.key] ?? auto;
   return { sku, mult: Number(mult) || 1, known: !!mapped && u.pick[e.key] === undefined, rule: !!rule && u.pick[e.key] === undefined };
 }
 function upSummary() {
@@ -2204,7 +2221,7 @@ function upSummary() {
   for (const e of groups) {
     const r = upResolve(e);
     if (!r.sku) unresolved++;
-    else if (r.sku !== '__skip') per.set(r.sku, (per.get(r.sku) || 0) + e.qty * r.mult);
+    else if (r.sku !== '__skip') for (const k of skuParts(r.sku)) per.set(k, (per.get(k) || 0) + e.qty * r.mult);
   }
   const total = [...per.values()].reduce((a, b) => a + b, 0);
   const sig = hash(u.mode + '|' + (u.cDate >= 0 && u.mode === 'out' ? u.day + '~' + (u.day2 || u.day) : '') + '|' + u.file + '|' + groups.map((e) => e.key + ':' + e.qty).join('|'));
@@ -2238,7 +2255,8 @@ function renderUpload() {
   const colSel = (id, val, optional) => `<select id="${id}">${optional ? '<option value="-1">(없음)</option>' : ''}${u.header.map((h, i) => `<option value="${i}"${i === val ? ' selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
   const groups = upGroups();
   const skuOpts = (sel) => '<option value="">— SKU 선택 —</option><option value="__skip"' + (sel === '__skip' ? ' selected' : '') + '>재고 차감 안 함 (사은품·배송비 등)</option>' +
-    [...S.skus.values()].sort((a, b) => a.code.localeCompare(b.code)).map((s) => `<option value="${esc(s.code)}"${s.code === sel ? ' selected' : ''}>${esc(skuLabel(s.code))}</option>`).join('');
+    [...S.skus.values()].sort((a, b) => a.code.localeCompare(b.code)).map((s) => `<option value="${esc(s.code)}"${s.code === sel ? ' selected' : ''}>${esc(skuLabel(s.code))}</option>`).join('') +
+    lrPairs().map((x) => `<option value="${esc(x.v)}"${x.v === sel ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
   body.innerHTML = `
     <div class="row">
       <label class="f">상품명 열${colSel('up-cname', u.cName)}</label>
@@ -2285,11 +2303,14 @@ async function applyUpload() {
     const old = S.maps.get(hash(e.key));
     if (u.remember && (!old || old.sku !== r.sku || Number(old.mult) !== r.mult)) newMaps.push({ id: hash(e.key), key: e.key, sku: r.sku, mult: r.mult });
     if (r.sku === '__skip') continue;
-    const p = per.get(r.sku) || { qty: 0, rows: 0, amt: 0, pq: 0, locQty: {} };
-    p.qty += e.qty * r.mult; p.rows += e.rows;
-    for (const [l, q] of Object.entries(e.locQty || {})) p.locQty[l] = (p.locQty[l] || 0) + q * r.mult;
-    if (e.pq) { p.amt += e.amt; p.pq += e.pq * r.mult; }   // 묶음(배수)이면 개당 단가 = 금액 ÷ 실제 개수
-    per.set(r.sku, p);
+    const parts = skuParts(r.sku);   // 양쪽(왼+오) 묶음이면 각 SKU에 똑같이
+    for (const k of parts) {
+      const p = per.get(k) || { qty: 0, rows: 0, amt: 0, pq: 0, locQty: {} };
+      p.qty += e.qty * r.mult; p.rows += e.rows;
+      for (const [l, q] of Object.entries(e.locQty || {})) p.locQty[l] = (p.locQty[l] || 0) + q * r.mult;
+      if (e.pq) { p.amt += e.amt / parts.length; p.pq += e.pq * r.mult; }   // 묶음(배수)이면 개당 단가 = 금액 ÷ 실제 개수
+      per.set(k, p);
+    }
   }
   const dayMode = u.mode === 'out' && u.cDate >= 0;
   const date = dayMode ? u.day : u.date || today(), memo = (p) => `${u.file} (${p.rows}건)`;
@@ -2431,10 +2452,10 @@ function renderItems() {
       return `<tr><td>${esc(p.name)}</td><td>${esc(p.basis)}</td><td class="muted">${esc(p.memo || '')}</td><td class="n">${fmt(n)}</td>
         <td>${S.canWrite ? `<button class="ghost" data-pedit="${esc(p.name)}">수정</button><button class="ghost" data-pdel="${esc(p.name)}">지우기</button>` : ''}</td></tr>`;
     }).join('') + '</tbody>';
-  $('ru-sku').innerHTML = '<option value="">— SKU —</option>' + [...S.skus.values()].filter((x) => x.active !== false).sort((a, b) => a.code.localeCompare(b.code)).map((x) => `<option value="${esc(x.code)}"${x.code === $('ru-sku').value ? ' selected' : ''}>${esc(skuLabel(x.code))}</option>`).join('');
+  $('ru-sku').innerHTML = '<option value="">— SKU —</option>' + [...S.skus.values()].filter((x) => x.active !== false).sort((a, b) => a.code.localeCompare(b.code)).map((x) => `<option value="${esc(x.code)}"${x.code === $('ru-sku').value ? ' selected' : ''}>${esc(skuLabel(x.code))}</option>`).join('') + lrPairs().map((x) => `<option value="${esc(x.v)}"${x.v === $('ru-sku').value ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
   $('ru-table').innerHTML = !S.rules.length ? '<tr><td class="empty">아직 규칙이 없습니다. 위에서 추가하거나 엑셀로 불러오세요.</td></tr>' :
     '<thead><tr><th>상품명에 포함</th><th>옵션에 포함</th><th>SKU</th><th class="n">배수</th><th>메모</th><th></th></tr></thead><tbody>' +
-    S.rules.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.opt)}</td><td><span class="code">${esc(r.sku)}</span>${S.skus.has(r.sku) ? '' : ' <span class="pill bad">없는 SKU</span>'}</td><td class="n">${fmt(r.mult)}</td><td class="muted">${esc(r.memo || '')}</td>
+    S.rules.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.opt)}</td><td><span class="code">${esc(skuText(r.sku))}</span>${skuOk(r.sku) ? '' : ' <span class="pill bad">없는 SKU</span>'}</td><td class="n">${fmt(r.mult)}</td><td class="muted">${esc(r.memo || '')}</td>
       <td>${S.canWrite ? `<button class="ghost" data-delrule="${esc(r.id)}">지우기</button>` : ''}</td></tr>`).join('') + '</tbody>';
   const mt = $('mp-table');
   if (!S.maps.size) { mt.innerHTML = '<tr><td class="empty">아직 연결된 항목이 없습니다. 주문서를 처음 올릴 때 만들어집니다.</td></tr>'; return; }
@@ -2506,7 +2527,7 @@ function impPlan() {
     for (const r of m.rows) {
       const sku = cell(r, 'code').toUpperCase(), name = cell(r, 'rname'), opt = cell(r, 'ropt');
       if (!sku && !name && !opt) continue;
-      if (!S.skus.has(sku) || (!name && !opt)) { bad.push(sku || name); continue; }
+      if (!skuOk(sku) || (!name && !opt)) { bad.push(sku || name); continue; }
       list.push({ id: hash(name.toLowerCase() + '|' + opt.toLowerCase()), name, opt, sku, mult: toNum(cell(r, 'mult')) || 1, memo: cell(r, 'memo') });
     }
     return { list, bad };
