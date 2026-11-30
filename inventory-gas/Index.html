@@ -67,7 +67,12 @@ header.top .ptitle { font-size: 20px; font-weight: 800; letter-spacing: -0.02em;
 header.top .pmeta { font-size: 12px; color: var(--muted); }
 .locs { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; min-width: 0; }
 header.top > .locs { flex: 1 1 360px; justify-content: flex-end; }
-#locs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: 1 1 300px; max-width: 560px; min-width: 0; }
+#locs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; flex: 1 1 300px; max-width: 720px; min-width: 0; }
+#locs .loc { text-align: left; font: inherit; color: inherit; cursor: pointer; transition: transform .15s, box-shadow .15s; }
+#locs .loc:hover { transform: translateY(-1px); }
+#locs .loc { height: auto !important; min-height: 0; display: block; line-height: 1.25; padding: 10px 14px; border: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#locs .loc span { display: block; margin-top: 2px; }
+@media (max-width: 860px) { #locs { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: none; } #locs .loc { padding: 8px 10px; } }
 .loc { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0; box-shadow: var(--shadow); }
 .loc b { display: block; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
 .loc span { font-size: 11.5px; color: var(--muted); }
@@ -485,8 +490,8 @@ header.top .ptitle::after { content: ""; display: inline-block; width: 7px; heig
 /* 위쪽 숫자 칸 → 작은 통계 카드, 첫 칸은 그라데이션 */
 .loc { border: 0; border-radius: 16px; background: var(--sunken); box-shadow: none; padding: 10px 14px; }
 .loc b { font-size: 19px; font-weight: 700; }
-#locs .loc:first-child { background: var(--grad); color: #fff; box-shadow: 0 10px 24px rgba(143, 124, 255, .3); }
-#locs .loc:first-child span { color: rgba(255, 255, 255, .85); }
+#locs .loc.on { background: var(--grad); color: #fff; box-shadow: 0 10px 24px rgba(143, 124, 255, .3); }
+#locs .loc.on span { color: rgba(255, 255, 255, .85); }
 
 /* 창(화면): 맥 창 점 대신 깔끔한 제목 */
 .view { border: 0; border-radius: var(--r); box-shadow: none; background: transparent; gap: 18px; padding-bottom: 0; overflow: visible; }
@@ -1138,7 +1143,11 @@ function loadLib(k) {
   });
   return LIBS_P[k];
 }
-const LOC = { hq: '본사창고', fassto: '파스토', coupang: '쿠팡(로켓그로스)', pending: '입고예정' };
+const LOC = { hq: '본사창고', fassto: '파스토', hck: '쿠팡 휴책', ycu: '쿠팡 유큐어', coupang: '쿠팡(계정 구분 없음)', pending: '입고예정' };
+// 실제 재고가 있는 창고들 (오는 중 제외). coupang은 예전에 계정 구분 없이 넣은 쿠팡 재고 (있을 때만 보임)
+const WH = ['hq', 'fassto', 'hck', 'ycu', 'coupang'];
+const WH_SHORT = { hq: '본사', fassto: '파스토', hck: '휴책', ycu: '유큐어', coupang: '쿠팡' };
+const whSum = (r) => WH.reduce((a, l) => a + (r[l] || 0), 0);
 const MOVE = {
   order: '발주 등록', inbound: '입고', fassto_out: '파스토 이동(출)', fassto_in: '파스토 이동(입)', cp_out: '쿠팡 이동(출)', cp_in: '쿠팡 이동(입)',
   rocket: '로켓 출고', b2b: '거래처 출고', ship: '개별 출고', nsale: 'N배송 판매', csale: '쿠팡 그로스 판매', return: '반품 입고', loss: '불량·폐기', adjust: '실사 조정',
@@ -1148,14 +1157,14 @@ const FORMS = {
   inbound: { label: '입고', mode: 'qty', text: '공장 물건이 <b>본사창고에 도착</b>했을 때. 본사창고에 더해지고, 공장에 주문해 둔 \'오는 중\' 수량은 자동으로 줄어듭니다.' },
   order: { label: '발주 등록', mode: 'qty', text: '공장에 <b>생산 주문을 넣었을 때</b>. 아직 창고엔 없지만 \'오는 중\'으로 잡아 두면 같은 상품을 두 번 주문하는 실수를 막을 수 있어요.' },
   fassto: { label: '파스토 보내기', mode: 'qty', text: '본사창고에서 <b>파스토(N배송)로 옮길 때</b>. 판매가 아니라 창고 이동입니다: 본사창고 −, 파스토 +.' },
-  cpsend: { label: '쿠팡 그로스 보내기', mode: 'qty', text: '본사창고에서 <b>쿠팡 로켓그로스 센터로 보낼 때</b>. 판매가 아니라 창고 이동입니다: 본사창고 −, 쿠팡 +.' },
-  csale: { label: '쿠팡 재고 반영', mode: 'count', fixedLoc: 'coupang', text: '쿠팡 윙(로켓그로스 재고 현황)에 보이는 <b>판매 가능 재고를 그대로 입력</b>하세요. 줄어든 만큼은 쿠팡 그로스 판매로 기록됩니다.' },
+  cpsend: { label: '쿠팡 그로스 보내기', mode: 'qty', locs: ['hck', 'ycu'], text: '본사창고에서 <b>쿠팡 로켓그로스 센터로 보낼 때</b> (휴책/유큐어 계정을 고르세요). 판매가 아니라 창고 이동입니다: 본사창고 −, 쿠팡 +.' },
+  csale: { label: '쿠팡 재고 반영', mode: 'count', locs: ['hck', 'ycu'], text: '계정(휴책/유큐어)을 고르고, 쿠팡 윙(로켓그로스 재고 현황)에 보이는 <b>판매 가능 재고를 그대로 입력</b>하세요. 줄어든 만큼은 쿠팡 그로스 판매로 기록됩니다.' },
   rocket: { label: '로켓 출고', mode: 'qty', price: 'sell', partner: '쿠팡 로켓배송', text: '쿠팡 <b>로켓 센터로 납품</b>할 때. 입고되면 쿠팡이 산 물건이라 본사창고에서 빼고 끝냅니다. 공급단가는 직전 납품가가 자동으로 들어갑니다.' },
   b2b: { label: '거래처 출고', mode: 'qty', price: 'sell', partner: '', text: '병원·센터·도매처 등 <b>거래처에 판매</b>할 때. 거래처와 상품을 고르면 <b>그 거래처에 직전에 판 단가</b>가 자동으로 들어가고, 처음이면 소매가/도매가 중 고르게 물어봅니다.' },
   nsale: { label: '파스토 재고 반영', mode: 'count', fixedLoc: 'fassto', text: '파스토 관리자 화면에 보이는 <b>현재 재고를 그대로 입력</b>하세요. 줄어든 만큼은 N배송 판매로, 늘어난 만큼은 조정으로 기록합니다. 주 1회 권장.' },
-  ship: { label: '개별 출고', mode: 'qty', locs: ['hq', 'fassto', 'coupang'], text: '주문서 없이 <b>직접 몇 개 보냈을 때</b> (지인 발송, 샘플, 협찬 등). 주문이 많으면 \'주문서 차감\' 탭이 편합니다.' },
+  ship: { label: '개별 출고', mode: 'qty', locs: ['hq', 'fassto', 'hck', 'ycu'], text: '주문서 없이 <b>직접 몇 개 보냈을 때</b> (지인 발송, 샘플, 협찬 등). 주문이 많으면 \'주문서 차감\' 탭이 편합니다.' },
   return: { label: '반품 입고', mode: 'qty', text: '고객 반품이 <b>다시 팔 수 있는 상태로</b> 본사창고에 들어왔을 때.' },
-  loss: { label: '불량·폐기', mode: 'qty', locs: ['hq', 'fassto', 'coupang'], text: '불량, 파손, 분실로 <b>팔 수 없게 된 수량</b>.' },
+  loss: { label: '불량·폐기', mode: 'qty', locs: ['hq', 'fassto', 'hck', 'ycu'], text: '불량, 파손, 분실로 <b>팔 수 없게 된 수량</b>.' },
   count: { label: '실사 맞추기', mode: 'count', locs: ['hq', 'pending'], text: '직접 세어 본 <b>실제 수량</b>을 입력하면 장부와의 차이를 조정으로 기록합니다.' },
 };
 const VIEWS = { home: '홈', stock: '재고', record: '입출고', upload: '엑셀 입출고', history: '기록', items: '상품·거래처', quote: '견적서', excel: '엑셀 불러오기/내보내기' };
@@ -1199,7 +1208,7 @@ function ledger(win) {
   const m = new Map();
   const get = (code) => {
     let r = m.get(code);
-    if (!r) { const s = S.skus.get(code) || {}; r = { hq: 0, fassto: 0, coupang: 0, pending: 0, avg: 0, base: baseCost(s), sold: 0, cogs: 0, sales: 0, pcogs: 0, adj: 0, inQty: 0, inAmt: 0 }; m.set(code, r); }
+    if (!r) { const s = S.skus.get(code) || {}; r = { hq: 0, fassto: 0, hck: 0, ycu: 0, coupang: 0, pending: 0, avg: 0, base: baseCost(s), sold: 0, cogs: 0, sales: 0, pcogs: 0, adj: 0, inQty: 0, inAmt: 0 }; m.set(code, r); }
     return r;
   };
   for (const code of S.skus.keys()) get(code);
@@ -1213,7 +1222,7 @@ function ledger(win) {
     const opening = first || firstCount;
     if (mv.loc === 'pending') { r.pending += q; continue; }
     if (mv.type === 'fassto_out' || mv.type === 'fassto_in' || mv.type === 'cp_out' || mv.type === 'cp_in') { if (r[mv.loc] !== undefined) r[mv.loc] += q; continue; }
-    const held = Math.max(r.hq + r.fassto + r.coupang, 0);
+    const held = Math.max(whSum(r), 0);
     const cur = r.avg > 0 ? r.avg : r.base;
     if (q > 0) {
       const unit = mv.type === 'inbound' && mv.price > 0 ? mv.price : cur;
@@ -1235,14 +1244,14 @@ function ledger(win) {
     const lead = Number(s.lead) || 50, safety = Number(s.safety) || 0;
     r.unit = r.avg > 0 ? r.avg : r.base;
     r.daily = r.sold / win;
-    r.have = r.hq + r.fassto + r.coupang;
+    r.have = whSum(r);
     r.avail = r.have + r.pending;
     r.value = Math.max(r.have, 0) * r.unit;
     r.point = Math.ceil(r.daily * lead + safety);
     r.days = r.daily > 0 ? r.have / r.daily : Infinity;
     const need = r.daily * (lead + 60) + safety - r.avail;
     r.suggest = need > 0 ? Math.ceil(need / 50) * 50 : 0;
-    r.started = seen.has(code + '|hq') || seen.has(code + '|fassto') || seen.has(code + '|coupang');
+    r.started = WH.some((l) => seen.has(code + '|' + l));
     if (!r.started && r.have <= 0) r.status = 'nostock';
     else if (r.daily === 0 && r.avail > safety) r.status = 'none';
     else if (r.avail <= r.point) r.status = 'bad';
@@ -1284,15 +1293,16 @@ async function sheetSave(name, aoa) {
 }
 
 function renderLocs() {
-  let hq = 0, fa = 0, cp = 0, pe = 0, val = 0;
-  if (ready()) for (const r of ledger(stockWin()).values()) { hq += r.hq; fa += r.fassto; cp += r.coupang; pe += r.pending; val += r.value; }
+  const sum = { hq: 0, fassto: 0, hck: 0, ycu: 0, coupang: 0 }; let all = 0;
+  if (ready()) for (const r of ledger(stockWin()).values()) { for (const l of WH) sum[l] += r[l] || 0; all += r.have; }
   const v = (n) => (ready() ? fmt(n) : '—');
-  $('locs').innerHTML = `
-    <div class="loc"><b>${v(hq)}</b><span>본사창고</span></div>
-    <div class="loc"><b>${v(fa)}</b><span>파스토 (N배송)</span></div>
-    <div class="loc"><b>${v(cp)}</b><span>쿠팡 (로켓그로스)</span></div>
-    <div class="loc"><b>${v(pe)}</b><span>오는 중</span></div>`;
+  const tiles = [['hq', '본사창고', sum.hq], ['fassto', '파스토 (N배송)', sum.fassto], ['hck', '쿠팡 휴책', sum.hck], ['ycu', '쿠팡 유큐어', sum.ycu], ['', '전체', all]];
+  $('locs').innerHTML = tiles.map(([l, label, n]) => `<button type="button" class="loc${(S.stLoc || '') === l ? ' on' : ''}" data-loc="${l}" title="${l ? label + ' 재고만 보기' : '전체 재고 보기'}"><b>${v(n)}</b><span>${label}</span></button>`).join('');
 }
+// 위 칸을 누르면 그 창고 재고만 (전체를 누르면 모두)
+function setStLoc(l) { S.stLoc = l || ''; renderLocs(); if (S.view !== 'stock') location.hash = '#stock'; else renderStock(); }
+$('locs').addEventListener('click', (e) => { const b = e.target.closest('[data-loc]'); if (b) setStLoc(b.dataset.loc); });
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-stloc]'); if (b) setStLoc(''); });
 
 /* ---------- 재고 현황 ---------- */
 function stockRows(statusFilter, partFilter, q) {
@@ -1301,6 +1311,7 @@ function stockRows(statusFilter, partFilter, q) {
     const s = S.skus.get(code) || { name: '(등록 안 된 SKU)', part: '', option: '' };
     if (s.active === false && r.avail === 0) continue;
     if (partFilter && s.part !== partFilter) continue;
+    if (S.stLoc && !r[S.stLoc]) continue;   // 위 칸에서 고른 창고에 재고가 있는 것만
     if (statusFilter === 'ok' ? !(r.status === 'ok' || r.status === 'none') : statusFilter && r.status !== statusFilter) continue;
     if (q && !(`${code} ${s.name} ${s.option || ''}`.toLowerCase().includes(q))) continue;
     rows.push({ code, s, r });
@@ -1320,17 +1331,18 @@ function stockCard({ code, s, r }) {
   return `<button type="button" class="card st-${r.status}" data-sku="${esc(code)}">
     <div class="ctop"><span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span><span class="code">${esc(code)}</span></div>
     <div class="cname" style="display:flex;gap:8px;align-items:center">${photoOf(productKeyOf(s)) ? `<img class="thumb-s" src="${photoOf(productKeyOf(s))}" alt="">` : ''}<span><b>${esc(s.name)}</b> <span class="muted">${esc(s.option || '')}</span></span></div>
-    <div class="cbig"><b>${fmt(r.have)}</b>개 있어요</div>
+    <div class="cbig">${S.stLoc ? `${esc(WH_SHORT[S.stLoc])}에 ` : ''}<b>${fmt(S.stLoc ? r[S.stLoc] : r.have)}</b>개 있어요${S.stLoc ? ` <span class="muted small">(전체 ${fmt(r.have)})</span>` : ''}</div>
     <div class="gauge" aria-hidden="true"><i style="width:${pct}%"></i></div>
     <div class="cdays">${daysWord(r)}</div>
-    <div class="cloc">본사 ${fmt(r.hq)} · 파스토 ${fmt(r.fassto)}${r.coupang ? ` · 쿠팡 ${fmt(r.coupang)}` : ''}${r.pending ? ` · 오는 중 ${fmt(r.pending)}` : ''}</div>
+    <div class="cloc">${WH.filter((l) => l === 'hq' || l === 'fassto' || r[l]).map((l) => `${WH_SHORT[l]} ${fmt(r[l])}`).join(' · ')}${r.pending ? ` · 오는 중 ${fmt(r.pending)}` : ''}</div>
     ${(r.status === 'bad' || r.status === 'warn') && r.suggest ? `<div class="csug">추천 주문량 <b>${fmt(r.suggest)}개</b></div>` : ''}
   </button>`;
 }
 function renderStock() {
   const parts = [...new Set([...S.skus.values()].filter((x) => x.active !== false).map((x) => x.part).filter(Boolean))].sort();
   const cnt = ready() ? statusCounts() : { bad: 0, warn: 0, ok: 0, all: 0 };
-  $('st-status').innerHTML = [['', `전체 ${cnt.all}`], ['bad', `지금 주문 ${cnt.bad}`], ['warn', `곧 주문 ${cnt.warn}`], ['ok', `충분 ${cnt.ok}`], ...(cnt.nostock ? [['nostock', `재고 미입력 ${cnt.nostock}`]] : [])]
+  const locChip = S.stLoc ? `<button type="button" class="chip" data-stloc="" aria-pressed="true" title="전체 재고 보기">📍 ${esc(LOC[S.stLoc])} 재고만 보는 중 ✕</button>` : '';
+  $('st-status').innerHTML = locChip + [['', `전체 ${cnt.all}`], ['bad', `지금 주문 ${cnt.bad}`], ['warn', `곧 주문 ${cnt.warn}`], ['ok', `충분 ${cnt.ok}`], ...(cnt.nostock ? [['nostock', `재고 미입력 ${cnt.nostock}`]] : [])]
     .map(([k, l]) => `<button type="button" class="chip" data-ststatus="${k}" aria-pressed="${k === S.stStatus}">${l}</button>`).join('');
   $('st-part').innerHTML = parts.length ? ['', ...parts].map((p) => `<button type="button" class="chip" data-stpart="${esc(p)}" aria-pressed="${p === S.stPart}">${p ? esc(p) : '모든 부위'}</button>`).join('') : '';
   for (const b of document.querySelectorAll('[data-stmode]')) b.setAttribute('aria-pressed', String(b.dataset.stmode === S.stMode));
@@ -1341,11 +1353,12 @@ function renderStock() {
   const rows = stockRows(S.stStatus, S.stPart, norm($('st-q').value).toLowerCase());
   if (S.stMode === 'card') { cards.innerHTML = rows.length ? rows.map(stockCard).join('') : '<div class="empty">조건에 맞는 상품이 없어요.</div>'; return; }
   const dd = (d) => (d === Infinity ? '—' : d > 999 ? '999+' : fmt(d));
-  t.innerHTML = `<thead><tr><th>상태</th><th>코드</th><th>상품</th><th class="n">본사창고</th><th class="n">파스토</th><th class="n">쿠팡</th><th class="n">보유</th><th class="n">오는 중</th><th class="n">하루 평균 판매</th><th class="n">버틸 수 있는 날</th><th class="n">주문할 시점</th><th class="n">추천 주문량</th></tr></thead><tbody>` +
+  const whCols = WH.filter((l) => l !== 'coupang' || rows.some(({ r }) => r.coupang));
+  t.innerHTML = `<thead><tr><th>상태</th><th>코드</th><th>상품</th>${whCols.map((l) => `<th class="n">${esc(LOC[l])}</th>`).join('')}<th class="n">보유</th><th class="n">오는 중</th><th class="n">하루 평균 판매</th><th class="n">버틸 수 있는 날</th><th class="n">주문할 시점</th><th class="n">추천 주문량</th></tr></thead><tbody>` +
     (rows.length ? rows.map(({ code, s, r }) => `<tr data-sku="${esc(code)}" style="cursor:pointer">
       <td><span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span></td><td class="code">${esc(code)}</td>
       <td>${esc(s.name)} <span class="muted">${esc(s.option || '')}</span></td>
-      <td class="n ${r.hq < 0 ? 'neg' : ''}">${fmt(r.hq)}</td><td class="n ${r.fassto < 0 ? 'neg' : ''}">${fmt(r.fassto)}</td><td class="n ${r.coupang < 0 ? 'neg' : ''}">${fmt(r.coupang)}</td>
+      ${whCols.map((l) => `<td class="n ${r[l] < 0 ? 'neg' : ''}${l === S.stLoc ? ' b' : ''}">${fmt(r[l])}</td>`).join('')}
       <td class="n"><b>${fmt(r.have)}</b></td><td class="n">${r.pending ? fmt(r.pending) : '<span class="muted">0</span>'}</td>
       <td class="n">${r.daily ? r.daily.toFixed(1) : '<span class="muted">0</span>'}</td><td class="n">${dd(r.days)}일</td>
       <td class="n" title="보유+오는 중이 이 수량 아래로 내려가면 주문">${fmt(r.point)}개 이하</td>
@@ -1642,7 +1655,7 @@ function openSku(code) {
   $('sk-title').innerHTML = `${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.option || '')}</span>`;
   $('sk-body').innerHTML = `
     <div class="small muted" style="margin-bottom:10px"><span class="code">${esc(code)}</span> · <span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span> ${daysWord(r)}</div>
-    <div class="locgrid"><div><b>${fmt(r.hq)}</b><span>본사창고</span></div><div><b>${fmt(r.fassto)}</b><span>파스토</span></div><div><b>${fmt(r.coupang)}</b><span>쿠팡</span></div><div><b>${fmt(r.pending)}</b><span>오는 중</span></div></div>
+    <div class="locgrid">${WH.filter((l) => l !== 'coupang' || r.coupang).map((l) => `<div><b>${fmt(r[l])}</b><span>${esc(LOC[l])}</span></div>`).join('')}<div><b>${fmt(r.pending)}</b><span>오는 중</span></div></div>
     <p class="small" style="margin:12px 0">하루 평균 <b>${r.daily ? r.daily.toFixed(1) : 0}개</b> 팔리고, 보유+오는 중이 <b>${fmt(r.point)}개</b> 아래로 내려가면 주문할 때예요.${(r.status === 'bad' || r.status === 'warn') && r.suggest ? ` 추천 주문량은 <b>${fmt(r.suggest)}개</b>입니다.` : ''}</p>
     <div class="qbtns" style="margin-bottom:12px">
       <button class="primary" data-quick="inbound" data-code="${esc(code)}">입고</button>
@@ -1950,8 +1963,8 @@ function buildMoves() {
       case 'return': add('hq', q, 'return'); break;
       case 'loss': add(loc, -q, 'loss'); break;
       case 'nsale': { const d = q - r.fassto; add('fassto', d, d < 0 ? 'nsale' : 'adjust'); break; }
-      case 'cpsend': add('hq', -q, 'cp_out'); add('coupang', q, 'cp_in'); break;
-      case 'csale': { const d = q - (r.coupang || 0); add('coupang', d, d < 0 ? 'csale' : 'adjust'); break; }
+      case 'cpsend': add('hq', -q, 'cp_out'); add(loc, q, 'cp_in'); break;
+      case 'csale': { const d = q - (r[loc] || 0); add(loc, d, d < 0 ? 'csale' : 'adjust'); break; }
       case 'count': { const d = q - (r[loc] || 0); add(loc, d, 'adjust'); break; }
     }
   });
@@ -2481,7 +2494,7 @@ function readImport(file) {
     renderImport();
   }, (msg) => { S.imp = null; $('im-body').innerHTML = `<div class="banner">${msg}</div>`; });
 }
-function locOf(v, dflt) { const s = norm(v); if (!s) return dflt; if (/쿠팡|로켓|coupang|rocket/i.test(s)) return 'coupang'; if (/파스토|fassto|n배송/i.test(s)) return 'fassto'; if (/본사|창고|hq/i.test(s)) return 'hq'; return dflt; }
+function locOf(v, dflt) { const s = norm(v); if (!s) return dflt; if (/휴책|hck/i.test(s)) return 'hck'; if (/유큐어|ycu/i.test(s)) return 'ycu'; if (/쿠팡|로켓|coupang|rocket/i.test(s)) return 'coupang'; if (/파스토|fassto|n배송/i.test(s)) return 'fassto'; if (/본사|창고|hq/i.test(s)) return 'hq'; return dflt; }
 function impPlan() {
   const m = S.imp, c = m.col, cell = (r, f) => (c[f] >= 0 ? norm(r[c[f]]) : '');
   if (m.kind === 'rule') {
@@ -2554,7 +2567,7 @@ function renderImport() {
   body.innerHTML = `
     <p class="small muted" style="margin:0"><b>${esc(m.file)}</b> · ${fmt(m.rows.length)}줄. 열을 자동으로 맞췄습니다. 틀린 곳만 바꿔 주세요.</p>
     <div class="row">${Object.keys(def.fields).map(colSel).join('')}
-      ${m.kind === 'stock' ? `<label class="f">위치 열이 없거나 비면<select id="im-loc"><option value="hq"${m.loc === 'hq' ? ' selected' : ''}>본사창고</option><option value="fassto"${m.loc === 'fassto' ? ' selected' : ''}>파스토</option><option value="coupang"${m.loc === 'coupang' ? ' selected' : ''}>쿠팡(로켓그로스)</option></select></label>
+      ${m.kind === 'stock' ? `<label class="f">위치 열이 없거나 비면<select id="im-loc"><option value="hq"${m.loc === 'hq' ? ' selected' : ''}>본사창고</option><option value="fassto"${m.loc === 'fassto' ? ' selected' : ''}>파스토</option><option value="hck"${m.loc === 'hck' ? ' selected' : ''}>쿠팡 휴책</option><option value="ycu"${m.loc === 'ycu' ? ' selected' : ''}>쿠팡 유큐어</option></select></label>
         <label class="f">기준일<input type="date" id="im-date" value="${esc(m.date)}"></label>` : ''}</div>
     ${missing.length ? `<div class="banner">${missing.map((f) => FNAME[f]).join(', ')} 열을 골라 주세요.</div>` : `<p style="margin:0">${summary}</p><div class="tablebox"><table>${preview}</table></div>`}
     <div class="row"><span class="grow"></span><button class="primary" id="im-go" ${canGo && S.canWrite ? '' : 'disabled'}>불러오기</button></div>`;
@@ -2574,8 +2587,8 @@ async function runImport() {
 const EXPORTS = {
   stock: { label: '재고 현황', desc: 'SKU별 위치 재고, 판매속도, 발주 제안', aoa() {
     const st = ledger(stockWin());
-    return [['코드', '상품명', '부위', '옵션', '본사창고', '파스토', '쿠팡', '보유', '입고예정', '하루판매', '남은일수', '발주점', '제안수량', '상태'],
-      ...[...st].map(([code, r]) => { const s = S.skus.get(code) || {}; return [code, s.name, s.part, s.option, r.hq, r.fassto, r.coupang, r.have, r.pending, +r.daily.toFixed(2), r.days === Infinity ? '' : Math.round(r.days), r.point, (r.status === 'bad' || r.status === 'warn') ? r.suggest : '', STATUS[r.status][1]]; })];
+    return [['코드', '상품명', '부위', '옵션', '본사창고', '파스토', '쿠팡 휴책', '쿠팡 유큐어', '쿠팡(구분 없음)', '보유', '입고예정', '하루판매', '남은일수', '발주점', '제안수량', '상태'],
+      ...[...st].map(([code, r]) => { const s = S.skus.get(code) || {}; return [code, s.name, s.part, s.option, r.hq, r.fassto, r.hck, r.ycu, r.coupang, r.have, r.pending, +r.daily.toFixed(2), r.days === Infinity ? '' : Math.round(r.days), r.point, (r.status === 'bad' || r.status === 'warn') ? r.suggest : '', STATUS[r.status][1]]; })];
   } },
   history: { label: '기록 내역', desc: '기록 내역 탭의 검색·필터 그대로', aoa() {
     return [['날짜', '종류', '위치', '코드', '상품명', '수량', '거래처', '단가', '메모', '기록자', '기록시각'],
@@ -2595,8 +2608,7 @@ const EXPORTS = {
     for (const s of [...S.skus.values()].filter((x) => x.active !== false).sort((a, b) => a.code.localeCompare(b.code))) {
       const r = st.get(s.code) || {};
       rows.push([s.code, s.name, s.option, '본사창고', r.hq || 0, '']);
-      if (r.fassto) rows.push([s.code, s.name, s.option, '파스토', r.fassto, '']);
-      if (r.coupang) rows.push([s.code, s.name, s.option, '쿠팡', r.coupang, '']);
+      for (const l of ['fassto', 'hck', 'ycu', 'coupang']) if (r[l]) rows.push([s.code, s.name, s.option, LOC[l], r[l], '']);
     }
     return [['코드', '상품명', '옵션', '위치', '장부수량', '실사수량'], ...rows];
   } },
