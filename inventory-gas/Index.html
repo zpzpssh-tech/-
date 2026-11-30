@@ -2597,6 +2597,11 @@ function readImport(file) {
     const header = (aoa[hi] || []).map((x, i) => norm(x) || `열 ${i + 1}`);
     const col = {}; for (const [f, kw] of Object.entries(def.fields)) col[f] = guessCol(header, kw);
     S.imp = { kind, file: file.name, header, col, rows: aoa.slice(hi + 1).filter((r) => r.some((c) => norm(c))), loc: 'hq', date: today() };
+    if (kind === 'stock') {   // 파일에 '기준일'(실사한 날) 칸이 있으면 그 날짜로
+      const ci = header.findIndex((h) => /기준일|실사일|실사 날짜|센 날/.test(h));
+      const d = ci >= 0 ? S.imp.rows.map((r) => dayOf(r[ci])).find(Boolean) : '';
+      if (d) S.imp.date = d;
+    }
     renderImport();
   }, (msg) => { S.imp = null; $('im-body').innerHTML = `<div class="banner">${msg}</div>`; });
 }
@@ -2635,12 +2640,17 @@ function impPlan() {
     agg.set(k, (agg.get(k) || 0) + toNum(cell(r, 'qty')));
   }
   const lg = ledger(stockWin()), moves = [], preview = [];
+  // 기준일(실사한 날) 이후의 입출고: 실사 숫자로 맞춘 뒤에도 그대로 반영돼야 함 → 기준일 시점 장부(그 전 기록 + 같은 날 다른 실사)와 비교
+  const later = S.moves.filter((x) => x.date >= m.date && x.type !== 'adjust' && x.loc !== 'pending');
+  const asOf = later.length > 0 && m.asOf !== false;
+  const before = new Map();
+  if (asOf) for (const x of S.moves) { if (x.loc === 'pending' || !(x.date < m.date || (x.date === m.date && x.type === 'adjust'))) continue; const k = x.sku + '|' + x.loc; before.set(k, (before.get(k) || 0) + Number(x.qty)); }
   for (const [k, qty] of agg) {
-    const [code, loc] = k.split('|'), cur = (lg.get(code) || {})[loc] || 0, d = qty - cur;
+    const [code, loc] = k.split('|'), cur = asOf ? before.get(k) || 0 : (lg.get(code) || {})[loc] || 0, d = qty - cur;
     preview.push({ code, loc, cur, qty, d });
     if (d) moves.push({ sku: code, loc, qty: d, type: 'adjust', date: m.date, memo: `엑셀 재고 불러오기: ${m.file}` });
   }
-  return { moves, preview, unknown: [...unknown] };
+  return { moves, preview, unknown: [...unknown], asOf, laterN: later.length };
 }
 function renderImport() {
   const m = S.imp, body = $('im-body');
@@ -2664,8 +2674,9 @@ function renderImport() {
       canGo = plan.list.length > 0;
     } else {
       const ch = plan.preview.filter((x) => x.d);
-      summary = `SKU·위치 <b>${plan.preview.length}</b>건 중 장부와 다른 <b>${ch.length}</b>건을 실사 조정으로 기록합니다.` + (plan.unknown.length ? ` · <span style="color:var(--bad)">등록 안 된 코드 ${plan.unknown.length}개 제외: ${esc(plan.unknown.slice(0, 8).join(', '))}${plan.unknown.length > 8 ? ' …' : ''}</span> (먼저 SKU 목록을 불러오세요)` : '');
-      preview = '<thead><tr><th>코드</th><th>상품</th><th>위치</th><th class="n">장부</th><th class="n">엑셀</th><th class="n">차이</th></tr></thead><tbody>' +
+      summary = (plan.laterN ? `<span class="banner info" style="display:block;margin:0 0 6px"><label style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" id="im-asof"${plan.asOf ? ' checked' : ''}> <span><b>기준일(${esc(md(m.date))}) 이후 입출고 ${fmt(plan.laterN)}건은 그대로 두고 맞추기 (권장)</b><br><span class="small">실사한 날의 숫자로 맞춘 뒤, 그 뒤에 나간 출고·들어온 입고가 그대로 반영됩니다. 끄면 '지금 재고'를 엑셀 숫자로 맞춥니다 (그 뒤 출고가 다시 채워짐).</span></span></label></span>` : '') +
+        `SKU·위치 <b>${plan.preview.length}</b>건 중 ${plan.asOf ? '기준일 장부와' : '장부와'} 다른 <b>${ch.length}</b>건을 실사 조정으로 기록합니다.` + (plan.unknown.length ? ` · <span style="color:var(--bad)">등록 안 된 코드 ${plan.unknown.length}개 제외: ${esc(plan.unknown.slice(0, 8).join(', '))}${plan.unknown.length > 8 ? ' …' : ''}</span> (먼저 SKU 목록을 불러오세요)` : '');
+      preview = `<thead><tr><th>코드</th><th>상품</th><th>위치</th><th class="n">${plan.asOf ? '기준일 장부' : '장부'}</th><th class="n">엑셀</th><th class="n">차이</th></tr></thead><tbody>` +
         plan.preview.slice(0, 80).map((x) => `<tr><td class="code">${esc(x.code)}</td><td>${esc((S.skus.get(x.code) || {}).name || '')}</td><td>${LOC[x.loc]}</td><td class="n">${fmt(x.cur)}</td><td class="n">${fmt(x.qty)}</td><td class="n ${x.d < 0 ? 'neg' : x.d > 0 ? 'pos' : ''}">${x.d ? signed(x.d) : '—'}</td></tr>`).join('') + '</tbody>';
       canGo = ch.length > 0;
     }
@@ -3199,6 +3210,7 @@ $('im-body').addEventListener('change', (e) => {
   if (el.dataset.col) m.col[el.dataset.col] = Number(el.value);
   else if (el.id === 'im-loc') m.loc = el.value;
   else if (el.id === 'im-date') m.date = el.value;
+  else if (el.id === 'im-asof') m.asOf = el.checked;
   else return;
   renderImport();
 });
