@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.06';
+const APP_VERSION = '2026-11-30.07';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -657,6 +657,52 @@ function readNaverSheet(url, from, to) {
   return { title: ss.getName(), tab: tabs.join(' + '), missing: missing, values: out };
 }
 
+
+/* ===================== 쿠팡 매출장 =====================
+ * 계정별 '일별 매출장' 시트(탭 이름 = 20261128 처럼 날짜)에서 옵션별 판매량을 읽어 네이버 주문서와 같은 모양의 표로 바꿈.
+ * 판매방식이 로켓그로스면 그 계정의 쿠팡 창고(쿠팡 휴책·쿠팡 유큐어), 판매자배송이면 본사창고에서 뺌.
+ * 매출장에는 주문번호가 없어서 '계정·날짜·판매방식·옵션'으로 고유번호를 만들어 같은 날을 두 번 읽어도 두 번 빠지지 않게 함. */
+const CP_HEAD = ['상품주문번호', '주문일', '주문상태', '계정', '판매방식', '상품명', '옵션정보', '수량', '위치'];
+function cpKey_(acct, day, how, name, opt) { return 'CP-' + HASH_([acct, day, how, name, opt].join('|')); }
+function coupangSheetsConf_(conf) { try { const a = JSON.parse((conf || confMap_()).coupangSheets || '[]'); return Array.isArray(a) ? a.filter((x) => x && x.url) : []; } catch (e) { return []; } }
+function readCoupangSheets(list, from, to) {
+  to = to || from;
+  const accts = list && list.length ? list : coupangSheetsConf_();
+  if (!accts.length) throw new Error('쿠팡 매출장 시트 주소가 없습니다. 엑셀 입출고 화면의 쿠팡 칸에 주소를 넣어 주세요.');
+  const out = [CP_HEAD], tabs = [], missing = [], titles = [];
+  const days = []; for (let d = from, k = 0; d <= to && k < 62; d = dayShift_(d, 1), k++) days.push(d);
+  accts.forEach((a) => {
+    const id = (String(a.url || '').match(/[-\w]{25,}/) || [])[0];
+    if (!id) throw new Error(`${a.name} 매출장 주소를 확인해 주세요.`);
+    let ss; try { ss = SpreadsheetApp.openById(id); } catch (e) { throw new Error(`${a.name} 매출장을 열 수 없습니다. 주소와 공유 권한을 확인해 주세요.`); }
+    titles.push(ss.getName());
+    const byName = new Map(ss.getSheets().map((x) => [x.getName().replace(/[^\d]/g, ''), x]));
+    days.forEach((d) => {
+      const sh = byName.get(d.replace(/-/g, ''));
+      if (!sh) { missing.push(`${a.name} ${d.slice(5)}`); return; }
+      const v = sh.getDataRange().getDisplayValues(); if (v.length < 2) { missing.push(`${a.name} ${d.slice(5)}`); return; }
+      tabs.push(`${a.name} ${d.slice(5)}`);
+      const h = v[0].map(NORM_), ci = (n) => h.indexOf(n);
+      const cFull = ci('옵션명'), cName = ci('상품명'), cHow = ci('판매방식'), cQty = ci('판매량') >= 0 ? ci('판매량') : ci('수량');
+      if (cName < 0 || cQty < 0) return;
+      const agg = new Map();
+      for (let i = 1; i < v.length; i++) {
+        const r = v[i], q = num_(r[cQty]); if (!q) continue;
+        const name = NORM_(r[cName]), full = cFull >= 0 ? NORM_(r[cFull]) : name, how = cHow >= 0 ? NORM_(r[cHow]) : '';
+        const opt = full.indexOf(name) === 0 ? full.slice(name.length) : ', ' + full;
+        const k = [how, name, opt].join('¦'); agg.set(k, (agg.get(k) || 0) + q);
+      }
+      for (const [k, q] of agg) {
+        if (!q) continue;   // 마이너스 = 그날 반품·취소가 더 많음 → 자동 출고에서 '반품 입고'로 되돌림
+        const [how, name, opt] = k.split('¦');
+        const loc = /그로스/.test(how) ? (a.loc || '본사창고') : '본사창고';
+        out.push([cpKey_(a.name, d, how, name, opt), d, '', a.name, how, name, opt, String(q), loc]);
+      }
+    });
+  });
+  return { title: '쿠팡 매출장', tab: tabs.length ? `${from === to ? from.slice(5) : from.slice(5) + '~' + to.slice(5)} (${accts.map((a) => a.name).join('·')})` : '', missing, values: out, titles };
+}
+const LOC_OF_ = (t) => { t = NORM_(t); return /휴책/.test(t) ? 'hck' : /유큐어/.test(t) ? 'ycu' : /쿠팡|로켓/.test(t) ? 'coupang' : /파스토|fassto/i.test(t) ? 'fassto' : 'hq'; };
 /* ===================== 네이버 자동 출고 =====================
  * 매일 정해진 시각에 autoNaverTrigger 가 실행됩니다 (켜기: 화면의 '매일 자동 출고 켜기').
  * 화면(Index.html)의 주문서 출고와 같은 규칙으로 처리합니다:
@@ -714,19 +760,22 @@ function readApiOrders_(from, to) {
  *  - 네이버 API 방식(naverSource = 'api'): 10분마다, 최근 7일 주문 중 아직 안 뺀 것 + 취소·반품 확정된 것은 되돌림 */
 function autoNaverShip_(opt) {
   opt = opt || {};
-  const conf = confMap_(), api = conf.naverSource === 'api';
+  const conf = confMap_(), cp = opt.kind === 'coupang', api = !cp && conf.naverSource === 'api';
   const tz = Session.getScriptTimeZone(), todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd').slice(0, 10);
-  if (!api && !conf.naverSheet) throw new Error('네이버 원가 관리 시트 주소가 저장되어 있지 않습니다. 엑셀 입출고 화면에서 한 번 [시트에서 가져오기]를 해 주세요.');
+  if (cp && !coupangSheetsConf_(conf).length) throw new Error('쿠팡 매출장 시트 주소가 저장되어 있지 않습니다. 엑셀 입출고 화면의 쿠팡 칸에서 한 번 [매출장에서 가져오기]를 해 주세요.');
+  if (!cp && !api && !conf.naverSheet) throw new Error('네이버 원가 관리 시트 주소가 저장되어 있지 않습니다. 엑셀 입출고 화면에서 한 번 [시트에서 가져오기]를 해 주세요.');
   const yest = opt.to || (api ? todayStr : dayShift_(todayStr, -1));
-  let from = opt.from || (api ? dayShift_(todayStr, -6) : (conf.naverAutoLast ? dayShift_(conf.naverAutoLast, 1) : yest));
+  // 쿠팡: 매출장이 늦게 채워질 수 있어 최근 3일을 다시 읽음 (고유번호로 이미 뺀 줄은 건너뜀). 처음 켠 날보다 앞은 안 읽음
+  let from = opt.from || (api ? dayShift_(todayStr, -6) : cp ? (conf.coupangAutoLast ? dayShift_(conf.coupangAutoLast, -2) : yest) : (conf.naverAutoLast ? dayShift_(conf.naverAutoLast, 1) : yest));
+  if (cp && !opt.from && conf.coupangAutoFrom && from < conf.coupangAutoFrom) from = conf.coupangAutoFrom;
   const floor = dayShift_(yest, -13); if (from < floor) from = floor;
   if (from > yest) return { from, to: yest, units: 0, moves: 0, pending: [], note: '처리할 새 날짜가 없습니다' };
-  const sheet = api ? readApiOrders_(from, yest) : readNaverSheet(conf.naverSheet, from, yest), v = sheet.values;
+  const sheet = cp ? readCoupangSheets(null, from, yest) : api ? readApiOrders_(from, yest) : readNaverSheet(conf.naverSheet, from, yest), v = sheet.values;
   const head = (v[0] || []).map(NORM_);
   const col = (names) => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; } for (const n of names) { const i = head.findIndex((h) => h.indexOf(n) >= 0); if (i >= 0) return i; } return -1; };
   const cDate = col(['발송처리일', '발송일', '발송일시', '출고일', '배송시작일', '주문일시', '주문일', '결제일']), cStatus = col(['상품주문상태', '주문상태', '배송상태']), cClaim = col(['클레임상태']);
   const cPno = col(['상품번호']), cName = col(['상품명', '노출상품명', '등록상품명', '제품명', '품명']), cOpt = col(['옵션정보', '등록옵션명', '노출옵션명', '옵션명', '옵션']), cQty = col(['수량', '구매수(수량)', '주문수량', '구매수량']);
-  const cNo = col(['상품주문번호']), cAttr = col(['배송속성', '배송구분', '배송방법']), cCode1 = col(['판매자관리코드']), cCode2 = col(['옵션관리코드']);
+  const cNo = col(['상품주문번호']), cAttr = col(['배송속성', '배송구분', '배송방법']), cCode1 = col(['판매자관리코드']), cCode2 = col(['옵션관리코드']), cLoc = head.indexOf('위치');
   if (cDate < 0 || cName < 0 || cQty < 0) throw new Error('주문일시·상품명·수량 열을 찾지 못했습니다.');
   const done = new Set(rows_(TABS.ORDER).map((r) => str_(r[0])));
   const skus = new Set(rows_(TABS.SKU).map((r) => str_(r[0]).toUpperCase()).filter(Boolean));
@@ -750,7 +799,7 @@ function autoNaverShip_(opt) {
     if (cancelled && !finalCancel) continue;
     if (!finalCancel && key && done.has(key)) continue;
     const name = NORM_(r[cName]), op = cOpt >= 0 ? NORM_(r[cOpt]) : '', qty = num_(r[cQty]);
-    if (!name || !qty) continue;
+    if (!name || !qty || (qty < 0 && !cp)) continue;
     const mkey = op ? `${name} ¦ ${op}` : name;
     let hit = maps.get(HASH_(mkey));
     // 판매자관리코드·옵션관리코드에 SKU 코드를 적어 두면 바로 연결
@@ -758,7 +807,12 @@ function autoNaverShip_(opt) {
     if (!hit) { const t = (`${name} ${op}`.toUpperCase().match(/[A-Z0-9][A-Z0-9_\-.]*/g) || []).find((x) => skus.has(x)); if (t) hit = { sku: t, mult: packMult(name, op) }; }
     if (!hit) { const n = name.toLowerCase(), o = op.toLowerCase(); const rule = rules.find((x) => skuOk(x.sku) && (x.name || x.opt) && words(x.name).every((w) => n.indexOf(w) >= 0) && words(x.opt).every((w) => o.indexOf(w) >= 0)); if (rule) hit = { sku: rule.sku, mult: rule.mult > 1 || rule.fix || rule.sku.indexOf('+') > 0 ? rule.mult : packMult(name, op) }; }
     if (!hit || !hit.sku) { if (!finalCancel) pending.push({ day: d, name, opt: op, qty }); continue; }
-    const loc = cAttr >= 0 && /N\s*배송|도착보장|풀필먼트|NFA|파스토|FASSTO/i.test(NORM_(r[cAttr])) ? 'fassto' : 'hq';
+    const loc = cLoc >= 0 && NORM_(r[cLoc]) ? LOC_OF_(r[cLoc]) : cAttr >= 0 && /N\s*배송|도착보장|풀필먼트|NFA|파스토|FASSTO/i.test(NORM_(r[cAttr])) ? 'fassto' : 'hq';
+    if (cp && qty < 0) {   // 쿠팡 반품: 그 창고에 되돌림
+      if (key) orderNos.push({ no: key, day: d }); reversed++;
+      if (hit.sku !== '__skip') for (const k of hit.sku.split('+')) { const ak = k.trim() + '|' + loc + '|' + d + '|R'; agg.set(ak, (agg.get(ak) || 0) - qty * hit.mult); }
+      continue;
+    }
     if (finalCancel) {
       orderNos.push({ no: key + ':R', day: d }); reversed++;
       if (hit.sku !== '__skip') for (const k of hit.sku.split('+')) { const ak = k.trim() + '|' + loc + '|' + d + '|R'; agg.set(ak, (agg.get(ak) || 0) + qty * hit.mult); }
@@ -769,43 +823,68 @@ function autoNaverShip_(opt) {
     if (hit.sku === '__skip') continue;
     for (const k of hit.sku.split('+')) { const ak = k.trim() + '|' + loc + '|' + d; agg.set(ak, (agg.get(ak) || 0) + qty * hit.mult); }
   }
-  const src = api ? '네이버 API' : '네이버 원가 관리';
+  const src = cp ? '쿠팡 매출장' : api ? '네이버 API' : '네이버 원가 관리';
   const list = [...agg].map(([k, q]) => {
     const [sku, loc, d, rev] = k.split('|');
-    if (rev) return { sku, loc, qty: q, type: 'return', date: d, memo: `${src} · ${d.slice(5)} 주문 취소·반품 되돌림 (자동)` };
-    return { sku, loc, qty: -q, type: loc === 'fassto' ? 'nsale' : 'ship', date: d, memo: `${src} · ${d.slice(5)} 주문분 (자동)` };
+    if (rev) return { sku, loc, qty: q, type: 'return', date: d, memo: `${src} · ${d.slice(5)} ${cp ? '반품' : '주문 취소·반품'} 되돌림 (자동)` };
+    return { sku, loc, qty: -q, type: loc === 'fassto' ? 'nsale' : loc === 'hck' || loc === 'ycu' || loc === 'coupang' ? 'csale' : 'ship', date: d, memo: `${src} · ${d.slice(5)} ${cp ? '판매분' : '주문분'} (자동)` };
   }).sort((a, b) => a.date.localeCompare(b.date));
   const units = list.filter((m) => m.qty < 0).reduce((a, m) => a - m.qty, 0);
   withLock_(() => {
     const at = now_();
-    if (list.length) append_(TABS.MOVE, moveRows_(list, `${api ? '네이버 API 자동 출고' : '네이버 자동 출고'} (${from === yest ? yest : from + '~' + yest})`));
-    if (orderNos.length) append_(TABS.ORDER, orderNos.map((n) => [n.no, n.day, api ? '네이버 API' : '네이버 자동 출고', at]));
+    if (list.length) append_(TABS.MOVE, moveRows_(list, `${cp ? '쿠팡 자동 출고' : api ? '네이버 API 자동 출고' : '네이버 자동 출고'} (${from === yest ? yest : from + '~' + yest})`));
+    if (orderNos.length) append_(TABS.ORDER, orderNos.map((n) => [n.no, n.day, cp ? '쿠팡 자동 출고' : api ? '네이버 API' : '네이버 자동 출고', at]));
   });
-  const log = { at: now_(), from, to: yest, units, moves: list.length, orders: rowsUsed, reversed, pending: pending.slice(0, 200), pendingCount: pending.length, tab: sheet.tab, source: api ? 'api' : 'sheet' };
-  const save = { naverAutoLog: JSON.stringify(log) };
-  if (!api) save.naverAutoLast = yest;
+  const log = { at: now_(), from, to: yest, units, moves: list.length, orders: rowsUsed, reversed, pending: pending.slice(0, 200), pendingCount: pending.length, tab: sheet.tab, source: cp ? 'coupang' : api ? 'api' : 'sheet', missing: (sheet.missing || []).slice(0, 20) };
+  const save = cp ? { coupangAutoLog: JSON.stringify(log), coupangAutoLast: yest } : { naverAutoLog: JSON.stringify(log) };
+  if (cp && !conf.coupangAutoFrom) save.coupangAutoFrom = from;
+  if (!cp && !api) save.naverAutoLast = yest;
   saveConf(save);
   return log;
 }
 /** 시간 트리거가 부르는 함수 (실패해도 기록만 남김) */
 function autoNaverTrigger() {
-  try { autoNaverShip_({}); }
-  catch (e) { try { saveConf({ naverAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
+  const c = confMap_(), tz = Session.getScriptTimeZone(), now = new Date(), hour = Number(Utilities.formatDate(now, tz, 'H')), today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  // 네이버: 켜져 있고 (API 방식이거나) 정한 시각이 지났고 오늘 아직 안 했으면
+  const nvOn = c.naverAuto === 'on', nvApi = c.naverSource === 'api';
+  if (nvOn && (nvApi || (hour >= (Number(c.naverAutoHour) || 9) && c.naverAutoRan !== today))) {
+    try { autoNaverShip_({}); if (!nvApi) saveConf({ naverAutoRan: today }); }
+    catch (e) { try { saveConf({ naverAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
+  }
+  // 쿠팡: 켜져 있고 정한 시각이 지났고 오늘 아직 안 했으면
+  if (c.coupangAuto === 'on' && hour >= (Number(c.coupangAutoHour) || 11) && c.coupangAutoRan !== today) {
+    try { autoNaverShip_({ kind: 'coupang' }); saveConf({ coupangAutoRan: today }); }
+    catch (e) { try { saveConf({ coupangAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
+  }
+}
+/** 자동 출고 예약 맞추기: 네이버·쿠팡 시각마다 autoNaverTrigger 하나씩 (같은 시각이면 하나) */
+function syncAutoTriggers_(changed) {   // changed = 방금 바꾼 설정 (같은 실행 안에서는 시트를 다시 읽으면 예전 값이 나올 수 있어 직접 넘김)
+  ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'autoNaverTrigger').forEach((t) => ScriptApp.deleteTrigger(t));
+  const c = Object.assign(confMap_(), changed || {}), hours = new Set();
+  if (c.naverAuto === 'on') { if (c.naverSource === 'api') { ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyMinutes(10).create(); return; } hours.add(Number(c.naverAutoHour) || 9); }
+  if (c.coupangAuto === 'on') hours.add(Number(c.coupangAutoHour) || 11);
+  hours.forEach((h) => ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyDays(1).atHour(Math.max(0, Math.min(23, h))).create());
 }
 /** 화면: 지금 바로 자동 출고 실행 */
 function runAutoNaver(from, to) { const res = autoNaverShip_({ from: from || '', to: to || '' }); const d = getData(); d.autoResult = res; return d; }
 /** 화면: 매일 자동 출고 켜기/끄기 */
 function setAutoNaver(on, hour, source) {
-  ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'autoNaverTrigger').forEach((t) => ScriptApp.deleteTrigger(t));
   const conf = confMap_();
   const src = source === undefined || source === null ? (conf.naverSource || '') : (source === 'api' ? 'api' : '');
-  if (on) {
-    if (src === 'api') ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyMinutes(10).create();
-    else ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyDays(1).atHour(Math.max(0, Math.min(23, Number(hour) || 9))).create();
-  }
-  saveConf({ naverAuto: on ? 'on' : 'off', naverAutoHour: String(Number(hour) || 9), naverSource: src });
+  const ch = { naverAuto: on ? 'on' : 'off', naverAutoHour: String(Number(hour) || 9), naverSource: src };
+  saveConf(ch);
+  syncAutoTriggers_(ch);
   return getData();
 }
+/** 화면: 쿠팡 매일 자동 출고 켜기/끄기 */
+function setAutoCoupang(on, hour) {
+  const ch = { coupangAuto: on ? 'on' : 'off', coupangAutoHour: String(Number(hour) || 11) };
+  saveConf(ch);
+  syncAutoTriggers_(ch);
+  return getData();
+}
+/** 화면: 쿠팡 지금 바로 자동 출고 */
+function runAutoCoupang(from, to) { const res = autoNaverShip_({ kind: 'coupang', from: from || '', to: to || '' }); const d = getData(); d.autoResult = res; return d; }
 
 function saveMemo(text) {
   return withLock_(() => { putRow_(TABS.MEMO, 0, [String(text || '').slice(0, 5000), now_(), me_()]); return getData(); });

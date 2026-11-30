@@ -696,6 +696,20 @@ tbody tr:hover td { background: var(--sunken); }
         <div class="row" id="up-auto" style="align-items:center;border-top:1px dashed currentColor;padding-top:8px"></div>
         <span class="small">달마다 있는 탭(예: 2026/11월)에서 <b>주문일시가 고른 날짜인 주문만</b> 읽어 옵니다. 기간이 두 달에 걸치면 두 탭을 모두 읽습니다. 취소·반품은 빼고, 이미 뺀 주문은 건너뜁니다. 기록은 주문일별로 남습니다.</span>
       </div>
+      <div class="banner info" id="up-cpbox" style="display:grid;gap:8px">
+        <b>구글 시트에서 바로 가져오기 (쿠팡 일별 매출장)</b>
+        <div class="row">
+          <label class="f grow">휴책 매출장 <span class="muted small">(그로스 → 쿠팡 휴책)</span><input id="up-cp-hck" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
+          <label class="f grow">유큐어 매출장 <span class="muted small">(그로스 → 쿠팡 유큐어)</span><input id="up-cp-ycu" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
+          <label class="f grow">올투게더나우 매출장<input id="up-cp-cpg" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
+        </div>
+        <div class="row">
+          <label class="f">판매일 (시작 ~ 끝)<span style="display:flex;gap:4px;align-items:center"><input type="date" id="up-cp-day">~<input type="date" id="up-cp-day2"></span></label>
+          <button class="primary" id="up-cp-go">매출장에서 가져오기</button>
+        </div>
+        <div class="row" id="up-cpauto" style="align-items:center;border-top:1px dashed currentColor;padding-top:8px"></div>
+        <span class="small">날짜 탭(예: 20261128)에서 <b>옵션별 판매량</b>을 읽습니다. <b>로켓그로스</b>는 그 계정의 쿠팡 창고(쿠팡 휴책·쿠팡 유큐어), <b>판매자배송</b>은 본사창고에서 뺍니다. 같은 날을 다시 읽어도 두 번 빠지지 않습니다.</span>
+      </div>
       <div class="row"><label class="f grow">또는 엑셀 파일<input type="file" id="up-file" accept=".xlsx,.xls,.csv"></label></div>
       <div id="up-body"></div>
     </div>
@@ -2337,7 +2351,7 @@ async function applyUpload() {
     }
   } else {
     list = [];
-    for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) { if (q <= 0) continue; const [l, dd] = lk.split('|'); list.push({ sku, loc: l, qty: -q, type: l === 'fassto' ? 'nsale' : l === 'hck' || l === 'ycu' || l === 'coupang' ? 'csale' : 'ship', date: dd || date, memo: memo(p) + (dd ? ` · ${dd.slice(5)} 주문분` : '') }); }
+    for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) { if (!q) continue; const [l, dd] = lk.split('|'); if (q < 0) { list.push({ sku, loc: l, qty: -q, type: 'return', date: dd || date, memo: memo(p) + ' · 반품 되돌림' }); continue; } list.push({ sku, loc: l, qty: -q, type: l === 'fassto' ? 'nsale' : l === 'hck' || l === 'ycu' || l === 'coupang' ? 'csale' : 'ship', date: dd || date, memo: memo(p) + (dd ? ` · ${dd.slice(5)} 주문분` : '') }); }
     list.sort((a, b) => a.date.localeCompare(b.date));
     if (!list.length) { toast(dayMode ? '고른 날짜에 발송된 주문이 없습니다' : '뺄 수량이 없습니다'); return; }
   }
@@ -2347,10 +2361,10 @@ async function applyUpload() {
     const orderNos = u.mode === 'out' ? [...new Map(upRows().filter((x) => x.no).map((x) => [x.no, { no: x.no, day: x.day || date }])).values()] : [];
     applyData(await api('applyUpload', list, newMaps, $('up-body').dataset.sig, u.file, u.mode === 'in' ? '엑셀 입고' : dayMode ? '주문서 출고 (' + (u.day2 && u.day2 !== u.day ? u.day + '~' + u.day2 : u.day) + ')' : '주문서 출고', orderNos, dayMode ? u.day : date));
     toast(`${fmt(units)}개 ${u.mode === 'in' ? '입고' : '출고'}했습니다`);
-    const L = S.autoLog;
+    const isCp = /쿠팡/.test(u.source || ''), L = isCp ? S.cpAutoLog : S.autoLog;
     if (u.mode === 'out' && u.source && L && L.pendingCount && !L.error) {
       const to2 = u.day2 || u.day, rest = (L.pending || []).filter((x) => x.day < u.day || x.day > to2);
-      api('saveConf', { naverAutoLog: JSON.stringify({ ...L, pending: rest, pendingCount: rest.length }) }).then(applyData).catch(() => {});
+      api('saveConf', { [isCp ? 'coupangAutoLog' : 'naverAutoLog']: JSON.stringify({ ...L, pending: rest, pendingCount: rest.length }) }).then(applyData).catch(() => {});
     }
     S.up = null; $('up-file').value = ''; renderUpload();
   } catch (e) { writeFail(e); btn.disabled = false; }
@@ -2712,12 +2726,14 @@ function applyData(d, fromCache) {
   S.orderDone = new Set(d.orderDone || []);
   S.orderDays = d.orderDays || {};
   try { S.autoLog = JSON.parse((d.conf || {}).naverAutoLog || 'null'); } catch (e) { S.autoLog = null; }
+  try { S.cpAutoLog = JSON.parse((d.conf || {}).coupangAutoLog || 'null'); } catch (e) { S.cpAutoLog = null; }
   if (typeof renderSheetQuick === 'function') renderSheetQuick();
   S.memo = d.memo || { text: '', at: '', by: '' };
   S.conf = d.conf || {};
   S.fx = Number(S.conf.fx) || 0;
   if (typeof renderAutoBox === 'function') setTimeout(renderAutoBox, 0);
   if ($('up-sheet-url') && !$('up-sheet-url').value && S.conf.naverSheet) $('up-sheet-url').value = S.conf.naverSheet;
+  if ($('up-cp-hck')) { let a = []; try { a = JSON.parse(S.conf.coupangSheets || '[]'); } catch (e) { a = []; } for (const x of a) { const el = $('up-cp-' + ({ 휴책: 'hck', 유큐어: 'ycu', 올투게더나우: 'cpg' }[x.name] || '')); if (el && !el.value) el.value = x.url || ''; } }
   S.sups = [];
   for (const [k, v] of Object.entries(S.conf)) if (k.startsWith('sup:')) { try { S.sups.push({ ...JSON.parse(v), id: k.slice(4) }); } catch (e) { /* 깨진 값은 건너뜀 */ } }
   // 예전 버전(회사 하나)으로 저장한 정보가 있으면 첫 회사로 보여줌
@@ -2893,6 +2909,54 @@ $('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') close
 document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!$('modal').hidden) closeModal(''); else if (!$('pmodal').hidden) closeProduct(); else if (!$('skumodal').hidden) closeSku(); else if (!$('regmodal').hidden) closeReg(); else if (!$('delmodal').hidden) closeDelAll(); });
 
 $('up-sheet-go').addEventListener('click', loadNaverSheet);
+/* ---------- 쿠팡 일별 매출장 ---------- */
+const CP_ACCTS = [['hck', '휴책', '쿠팡 휴책'], ['ycu', '유큐어', '쿠팡 유큐어'], ['cpg', '올투게더나우', '']];
+function cpList() { return CP_ACCTS.map(([id, name, loc]) => ({ name, loc, url: norm(($('up-cp-' + id) || {}).value || '') })).filter((x) => x.url); }
+async function loadCoupangSheet() {
+  const list = cpList(), day = $('up-cp-day').value || daysAgo(1), day2 = $('up-cp-day2').value && $('up-cp-day2').value >= day ? $('up-cp-day2').value : day;
+  if (!list.length) { toast('쿠팡 매출장 주소를 하나 이상 넣어 주세요'); return; }
+  const b = $('up-cp-go'); b.disabled = true; b.textContent = '가져오는 중…';
+  try {
+    const r = await api('readCoupangSheets', list, day, day2);
+    const js = JSON.stringify(list);
+    if (S.canWrite && js !== (S.conf || {}).coupangSheets) api('saveConf', { coupangSheets: js }).then(applyData).catch(() => {});
+    upFromTable(`쿠팡 매출장 · ${r.tab}`, r.values, day, `쿠팡 매출장 › ${r.tab}`, day2);
+    toast(`쿠팡 매출장을 읽었습니다 (${fmt(r.values.length - 1)}줄)` + (r.missing && r.missing.length ? ` · 없는 탭: ${r.missing.slice(0, 6).join(', ')}${r.missing.length > 6 ? ' …' : ''}` : ''));
+  } catch (e) { writeFail(e); }
+  finally { b.disabled = false; b.textContent = '매출장에서 가져오기'; }
+}
+$('up-cp-go').addEventListener('click', loadCoupangSheet);
+$('up-cpbox').addEventListener('click', async (e) => {
+  const c = S.conf || {};
+  if (e.target.id === 'up-cpauto-toggle') {
+    if (!guard()) return;
+    const on = c.coupangAuto !== 'on', hour = Number($('up-cpauto-hour').value) || 11;
+    if (on && !c.coupangSheets && !cpList().length) { toast('먼저 매출장 주소를 넣고 [매출장에서 가져오기]를 한 번 해 주세요'); return; }
+    if (on && cpList().length && JSON.stringify(cpList()) !== c.coupangSheets) await api('saveConf', { coupangSheets: JSON.stringify(cpList()) }).catch(() => {});
+    try { applyData(await api('setAutoCoupang', on, hour)); toast(on ? `매일 ${hour}시에 전날 쿠팡 판매분을 자동으로 뺍니다` : '쿠팡 자동 출고를 껐습니다'); } catch (err) { writeFail(err); }
+  }
+  if (e.target.id === 'up-cpauto-run') {
+    if (!guard()) return;
+    e.target.disabled = true; e.target.textContent = '처리 중…';
+    try { const d = await api('runAutoCoupang', '', ''); applyData(d); const R = d.autoResult || {}; toast(R.note || `${md(R.from)}${R.to !== R.from ? '~' + md(R.to) : ''} 쿠팡 판매 ${fmt(R.units || 0)}개 출고` + (R.pendingCount ? ` · 연결 필요 ${R.pendingCount}건` : '')); }
+    catch (err) { writeFail(err); } finally { e.target.disabled = false; e.target.textContent = '지금 실행'; }
+  }
+});
+$('up-cpbox').addEventListener('change', async (e) => {
+  if (e.target.id !== 'up-cpauto-hour' || (S.conf || {}).coupangAuto !== 'on' || !guard()) return;
+  try { applyData(await api('setAutoCoupang', true, Number(e.target.value))); toast(`쿠팡 자동 출고 시각을 매일 ${e.target.value}시로 바꿨습니다`); } catch (err) { writeFail(err); }
+});
+function renderCpAutoBox() {
+  const c = S.conf || {}, on = c.coupangAuto === 'on', hour = Number(c.coupangAutoHour) || 11, L = S.cpAutoLog, box = $('up-cpauto');
+  if (!box) return;
+  const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 실행 실패: ${esc(L.error)}</span>` : `마지막 자동 실행 ${esc((L.at || '').slice(5, 16))} · ${md(L.from)}${L.to !== L.from ? '~' + md(L.to) : ''} 판매 <b>${fmt(L.units || 0)}개</b> 출고${L.pendingCount ? ` · <b style="color:var(--warn)">연결 필요 ${L.pendingCount}건</b>` : ''}`) : '아직 자동 실행 기록이 없습니다';
+  box.innerHTML = `<b>매일 자동 출고</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? `켜짐 · 매일 ${hour}시` : '꺼짐'}</span>
+    <select id="up-cpauto-hour" style="height:30px">${[8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((h) => `<option value="${h}"${h === hour ? ' selected' : ''}>매일 ${h}시</option>`).join('')}</select>
+    <button class="sm ${on ? '' : 'primary'}" id="up-cpauto-toggle">${on ? '자동 출고 끄기' : '매일 자동 출고 켜기'}</button>
+    <button class="sm" id="up-cpauto-run" title="최근 3일(처음엔 어제)을 지금 바로 처리. 이미 뺀 줄은 건너뜀">지금 실행</button>
+    <span class="small grow">${last}</span>`;
+}
+
 $('up-sheetbox').addEventListener('click', async (e) => {
   if (e.target.id === 'up-auto-toggle') {
     if (!guard()) return;
@@ -2919,7 +2983,18 @@ $('up-sheetbox').addEventListener('change', async (e) => {
   if (e.target.id !== 'up-auto-hour' || (S.conf || {}).naverAuto !== 'on' || !guard()) return;
   try { applyData(await api('setAutoNaver', true, Number(e.target.value))); toast(`자동 출고 시각을 매일 ${e.target.value}시로 바꿨습니다`); } catch (err) { writeFail(err); }
 });
+function cpBanner() {
+  const L = S.cpAutoLog; if (!L) return '';
+  if (L.error) return `<div class="banner">쿠팡 자동 출고가 실패했습니다: ${esc(L.error)} <a href="#upload">확인하기</a></div>`;
+  return L.pendingCount ? `<div class="banner">쿠팡 자동 출고에서 <b>상품을 연결하지 못한 판매 ${L.pendingCount}건</b>이 있어 빼지 않았습니다. <button class="sm" id="hm-cpauto-fix">연결하러 가기</button></div>` : '';
+}
 $('hm-auto').addEventListener('click', (e) => {
+  if (e.target.id === 'hm-cpauto-fix') {
+    const days = ((S.cpAutoLog || {}).pending || []).map((x) => x.day).sort();
+    location.hash = '#upload'; setUpMode('out');
+    if (days.length) { $('up-cp-day').value = days[0]; $('up-cp-day2').value = days[days.length - 1]; loadCoupangSheet(); }
+    return;
+  }
   if (e.target.id !== 'hm-auto-fix') return;
   const L = S.autoLog || {}, days = (L.pending || []).map((x) => x.day).sort();
   location.hash = '#upload'; setUpMode('out');
@@ -2944,14 +3019,16 @@ function renderAutoBox() {
       <button class="sm" id="up-auto-run" title="마지막으로 처리한 날 다음날부터 어제까지 지금 바로 처리">지금 실행</button>
       <span class="small grow">${last}</span>`;
   }
+  renderCpAutoBox();
   const hb = $('hm-auto');
   if (hb) {
     const n = L && !L.error ? L.pendingCount || 0 : 0;
     const silent = isApi && on && push && pushAge > 40;
     hb.hidden = !(n || (L && L.error) || silent);
     if (silent && !(L && L.error) && !n) { hb.innerHTML = `<div class="banner">네이버 주문 수집 프로그램(클라우드 PC)이 <b>${Math.round(pushAge)}분째</b> 연락이 없습니다. 클라우드 PC가 켜져 있는지 확인해 주세요.</div>`; return; }
-    hb.innerHTML = L && L.error ? `<div class="banner">네이버 자동 출고가 실패했습니다: ${esc(L.error)} <a href="#upload">확인하기</a></div>`
-      : n ? `<div class="banner">네이버 자동 출고에서 <b>상품을 연결하지 못한 주문 ${n}건</b>이 있어 빼지 않았습니다. <button class="sm" id="hm-auto-fix">연결하러 가기</button></div>` : '';
+    hb.innerHTML = (L && L.error ? `<div class="banner">네이버 자동 출고가 실패했습니다: ${esc(L.error)} <a href="#upload">확인하기</a></div>`
+      : n ? `<div class="banner">네이버 자동 출고에서 <b>상품을 연결하지 못한 주문 ${n}건</b>이 있어 빼지 않았습니다. <button class="sm" id="hm-auto-fix">연결하러 가기</button></div>` : '') + cpBanner();
+    if (cpBanner()) hb.hidden = false;
   }
 }
 function renderSheetQuick() {
