@@ -3882,16 +3882,19 @@ window.addEventListener('resize', closeSkuPop);
 document.addEventListener('scroll', (e) => { if (skuPop && Date.now() - skuPop.at > 400 && !skuPop.el.contains(e.target) && (e.target === document || (e.target.contains && e.target.contains(skuPop.sel)))) closeSkuPop(); }, true);
 
 /* ---------- 새 버전 자동 적용 (새로고침 안 해도 됨) ----------
- * 2분마다(그리고 창으로 돌아올 때) 새 버전이 나왔는지 확인합니다.
+ * 30초마다(그리고 창으로 돌아올 때) 새 버전이 나왔는지 확인합니다.
  * 새 버전이 서버에 준비되면, 하던 일이 없을 때(창·저장 중·입력 중·엑셀 반영 중이 아닐 때) 알아서 새 버전으로 다시 엽니다. */
+// 글자를 치고 있는 중인지: 글자 칸(검색칸 제외)에 커서가 있고 최근 20초 안에 키를 눌렀을 때만 (파일 고르기·목록 고르기 칸에 커서가 남아 있는 건 '입력 중' 아님)
+document.addEventListener('keydown', () => { S.lastKey = Date.now(); }, true);
 function idleForUpdate() {
-  const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.id !== 'gsearch';
+  const a = document.activeElement, textish = a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(file|checkbox|radio|button|submit|range|color)$/i.test(a.type)));
+  const typing = textish && a.id !== 'gsearch' && Date.now() - (S.lastKey || 0) < 20000;
   return ready() && $('modal').hidden && $('skumodal').hidden && $('pmodal').hidden && $('regmodal').hidden && $('delmodal').hidden && $('locmodal').hidden &&
-    !(S.savingN > 0) && !S.up && !S.memoDirty && !typing && !(typeof skuPop !== 'undefined' && skuPop);
+    !(S.savingN > 0) && !S.up && !S.imp && !S.memoDirty && !typing && !(typeof skuPop !== 'undefined' && skuPop);
 }
 function goNewVersion() {
   if (!S.newVer) return;
-  if (!idleForUpdate()) { clearTimeout(S.newVerT); S.newVerT = setTimeout(goNewVersion, 15000); return; }
+  if (!idleForUpdate()) { clearTimeout(S.newVerT); S.newVerT = setTimeout(goNewVersion, 5000); return; }
   try { localStorage.setItem('inv-just-upd', S.newVer); } catch (e) { /* 무시 */ }
   const url = (S.appUrl || '') + (S.appUrl ? '?view=' + encodeURIComponent(S.view || 'home') : '');
   let moved = false;
@@ -3908,13 +3911,13 @@ async function watchVersion() {
     const r = await api('latestVersion');
     if (!r || !r.latest || r.latest === S.pageVer) return;
     if (r.running === r.latest) { S.newVer = r.latest; goNewVersion(); }
-    else if (r.loader) setTimeout(watchVersion, 15000);   // 서버가 새 코드를 받는 중 → 잠시 뒤 다시 확인
+    else if (r.loader) setTimeout(watchVersion, 5000);   // 서버가 새 코드를 받는 중 → 잠시 뒤 다시 확인
   } catch (e) { /* 다음 확인 때 다시 */ }
 }
-setInterval(watchVersion, 120000);
+setInterval(watchVersion, 30000);
 window.__ver = { check: watchVersion, go: goNewVersion, state: () => ({ pageVer: S.pageVer, newVer: S.newVer }) };   // 시험용
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') watchVersion(); });
-setTimeout(watchVersion, 20000);
+setTimeout(watchVersion, 8000);
 try { const j = localStorage.getItem('inv-just-upd'); if (j) { localStorage.removeItem('inv-just-upd'); setTimeout(() => toast(`새 버전(${j})으로 바뀌었습니다`), 1500); } } catch (e) { /* 무시 */ }
 
 })();
