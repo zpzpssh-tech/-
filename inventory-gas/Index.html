@@ -2185,7 +2185,7 @@ function upGroups() {
 const words = (s) => norm(s).toLowerCase().split(' ').filter(Boolean).map((w) => w.replace(/_/g, ' '));   // '_' = 띄어쓰기 (예: 선택:_우)
 // 묶음 SKU: 'A+B' = 주문 1개에 A 1개 + B 1개 (예: 양쪽 = 왼쪽+오른쪽)
 const skuParts = (v) => String(v || '').split('+').map((x) => x.trim()).filter(Boolean);
-const skuOk = (v) => { const ps = skuParts(v); return ps.length > 0 && ps.every((x) => S.skus.has(x)); };
+const skuOk = (v) => v === '__skip' || (() => { const ps = skuParts(v); return ps.length > 0 && ps.every((x) => S.skus.has(x)); })();   // '__skip' = 재고 차감 안 함
 /** 왼쪽·오른쪽 SKU 짝 (양쪽 주문용): [{ v: 'X-LT+X-RT', label }] */
 function lrPairs() {
   const out = [];
