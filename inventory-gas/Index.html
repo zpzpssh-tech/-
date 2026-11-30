@@ -1299,8 +1299,12 @@ function renderLocs() {
   const tiles = [['hq', '본사창고', sum.hq], ['fassto', '파스토 (N배송)', sum.fassto], ['hck', '쿠팡 휴책', sum.hck], ['ycu', '쿠팡 유큐어', sum.ycu], ['', '전체', all]];
   $('locs').innerHTML = tiles.map(([l, label, n]) => `<button type="button" class="loc${(S.stLoc || '') === l ? ' on' : ''}" data-loc="${l}" title="${l ? label + ' 재고만 보기' : '전체 재고 보기'}"><b>${v(n)}</b><span>${label}</span></button>`).join('');
 }
-// 위 칸을 누르면 그 창고 재고만 (전체를 누르면 모두)
-function setStLoc(l) { S.stLoc = l || ''; renderLocs(); if (S.view !== 'stock') location.hash = '#stock'; else renderStock(); }
+// 위 칸을 누르면 그 창고 재고만 (전체를 누르면 모두) — 화면 이동 없음
+function setStLoc(l) {   // 보고 있는 화면은 그대로 두고, 재고 화면의 창고 필터만 바꿈
+  S.stLoc = l || ''; renderLocs();
+  if (S.view === 'stock') renderStock();
+  else toast(S.stLoc ? `📍 ${LOC[S.stLoc]} 선택 — 재고 화면에서 이 창고 재고만 보여요` : '📍 전체 재고 보기로 바꿨어요');
+}
 $('locs').addEventListener('click', (e) => { const b = e.target.closest('[data-loc]'); if (b) setStLoc(b.dataset.loc); });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-stloc]'); if (b) setStLoc(''); });
 
