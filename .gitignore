@@ -3,3 +3,4 @@ __pycache__/
 
 # 재고 수량 같은 영업 정보 파일은 공개 저장소에 올리지 않음
 inventory-gas/불러오기/6_*
+inventory-gas/불러오기/7_*
