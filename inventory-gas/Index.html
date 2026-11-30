@@ -927,8 +927,10 @@ tbody tr:hover td { background: var(--sunken); }
       <div class="row">
         <label class="f">무엇을 불러올까요?<select id="im-kind"><option value="sku">상품(SKU) 목록 · 가격</option><option value="stock">현재 재고 (실사 수량)</option><option value="rule">매칭 규칙 (사이트 상품명 → SKU)</option></select></label>
         <label class="f grow">엑셀 파일<input type="file" id="im-file" accept=".xlsx,.xls,.csv"></label>
+        <button class="ghost" id="im-clear" style="align-self:end" hidden title="고른 파일 취소 (아직 반영 전)">✕ 파일 취소</button>
       </div>
       <div id="im-body"></div>
+      <div id="im-hist"></div>
     </div>
     <div class="panel">
       <h2>엑셀 내보내기</h2>
@@ -2675,8 +2677,29 @@ function impPlan() {
   }
   return { moves, preview, unknown: [...unknown], asOf, laterN: later.length };
 }
+// 최근에 불러온 재고 엑셀 (잘못 올렸으면 통째로 삭제 → 올리기 전 숫자로 돌아감)
+function renderImHist() {
+  const box = $('im-hist'); if (!box) return;
+  const g = new Map();
+  S.moves.forEach((mv, i) => {
+    if (mv.batchLabel !== '엑셀 재고 불러오기' || !mv.batch) return;
+    const x = g.get(mv.batch) || { batch: mv.batch, i, file: String(mv.memo || '').replace(/^엑셀 재고 불러오기:\s*/, ''), at: mv.at || '', date: mv.date, n: 0, locs: new Set(), saving: false };
+    x.n++; x.i = Math.max(x.i, i); x.locs.add(LOC[mv.loc] || mv.loc); if (mv.saving) x.saving = true; g.set(mv.batch, x);
+  });
+  const list = [...g.values()].sort((a, b) => b.i - a.i).slice(0, 8);   // 시트에 늦게 적힌 것(최근에 올린 것)이 위로
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<h3 style="margin:14px 0 4px;font-size:14px">최근 불러온 재고 엑셀</h3>
+    <p class="small muted" style="margin:0 0 6px">잘못 올렸으면 <b>삭제</b>를 누르세요. 그 엑셀로 바뀐 재고만 지워지고 <b>올리기 전 숫자로 돌아갑니다</b> (판매·이동 기록은 그대로).</p>
+    <div class="tablebox"><table><thead><tr><th>파일</th><th>기준일</th><th>위치</th><th class="n">바뀐 줄</th><th>올린 시각</th><th></th></tr></thead><tbody>` +
+    list.map((x) => `<tr><td>${esc(x.file || '(이름 없음)')}</td><td>${esc(md(x.date))}</td><td class="small">${esc([...x.locs].join(', '))}</td><td class="n">${fmt(x.n)}</td><td class="muted small">${esc(String(x.at).slice(5, 16))}</td>
+      <td style="text-align:right">${x.saving ? '<span class="muted small">저장 중…</span>' : S.imDel === x.batch
+        ? `<button class="sm danger" data-imdel-ok="${esc(x.batch)}">정말 삭제</button> <button class="sm ghost" data-imdel-no>취소</button>`
+        : `<button class="sm" data-imdel="${esc(x.batch)}" ${S.canWrite ? '' : 'disabled'}>삭제</button>`}</td></tr>`).join('') + '</tbody></table></div>';
+}
 function renderImport() {
   const m = S.imp, body = $('im-body');
+  $('im-clear').hidden = !m && !$('im-file').value;
+  renderImHist();
   if (!m) { body.innerHTML = ''; return; }
   const def = IMP[m.kind];
   const colSel = (f) => `<label class="f">${FNAME[f]}${def.req.includes(f) ? ' *' : ''}<select data-col="${f}">${def.req.includes(f) ? '' : '<option value="-1">(없음)</option>'}${m.header.map((h, i) => `<option value="${i}"${i === m.col[f] ? ' selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`;
@@ -2754,6 +2777,7 @@ const EXPORTS = {
   } },
 };
 function renderExcel() {
+  renderImHist();
   $('ex-table').innerHTML = '<tbody>' + Object.entries(EXPORTS).map(([k, e]) => `<tr><td><b>${e.label}</b><br><span class="muted small">${e.desc}</span></td>
     <td style="text-align:right"><button class="sm" data-xl="${k}">엑셀 받기</button> <button class="sm" data-xs="${k}">시트에 저장</button></td></tr>`).join('') + '</tbody>';
 }
@@ -3239,6 +3263,13 @@ $('im-body').addEventListener('change', (e) => {
   renderImport();
 });
 $('im-body').addEventListener('click', (e) => { if (e.target.id === 'im-go') runImport(); });
+$('im-clear').addEventListener('click', () => { S.imp = null; $('im-file').value = ''; renderImport(); toast('고른 파일을 취소했습니다 (재고는 그대로)'); });
+$('im-hist').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.imdel) { S.imDel = b.dataset.imdel; renderImHist(); return; }
+  if (b.hasAttribute('data-imdel-no')) { S.imDel = null; renderImHist(); return; }
+  if (b.dataset.imdelOk) { b.disabled = true; await deleteBatch(b.dataset.imdelOk); S.imDel = null; renderImHist(); }
+});
 $('ex-table').addEventListener('click', (e) => {
   const xl = e.target.closest('[data-xl]'), xs = e.target.closest('[data-xs]');
   if (!ready()) { toast('아직 데이터를 불러오는 중입니다'); return; }
