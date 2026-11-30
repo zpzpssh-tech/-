@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.27';
+const APP_VERSION = '2026-11-30.28';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -246,6 +246,24 @@ function hqPackFix_() {
     P.setProperty('HQ_PACK_1', now_());
   });
 }
+/** 1p·2p로 나눈 예전 상품(WR01)에 남은 숫자를 0으로 정리 (한 번만).
+ * 1p·2p 재고는 이미 판매를 뺀 숫자로 맞춰 넣었으므로, 예전 상품에 남은 판매 기록(-)은 겹치는 것 → 실사 조정으로 0 */
+function packResidue_() {
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty('PACK_RESIDUE_1') || !P.getProperty('SPLIT_PACK_1')) return;
+  withLock_(() => {
+    const olds = new Set(SKU_PACKS.map((sp) => sp.from)), bal = {};
+    rows_(TABS.MOVE).forEach((r) => {
+      const sku = str_(r[4]).toUpperCase(), loc = LOC_CODE[str_(r[3])] || '';
+      if (!olds.has(sku) || !loc || loc === 'pending') return;
+      const k = sku + '|' + loc; bal[k] = (bal[k] || 0) + num_(r[5]);
+    });
+    const day = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), list = [];
+    Object.keys(bal).forEach((k) => { if (Math.round(bal[k])) { const [sku, loc] = k.split('|'); list.push({ date: day, type: 'adjust', loc: loc, sku: sku, qty: -bal[k], memo: '1p·2p로 나눈 예전 ' + sku + ' 정리 (판매는 1p·2p 재고에 이미 반영됨)' }); } });
+    if (list.length) append_(TABS.MOVE, moveRows_(list, '예전 상품 정리'));
+    P.setProperty('PACK_RESIDUE_1', now_());
+  });
+}
 function splitPackSkus_() {
   const P = PropertiesService.getScriptProperties();
   if (P.getProperty('SPLIT_PACK_1')) return;
@@ -287,6 +305,7 @@ function doGet() {
   try { splitSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 (다음에 다시 시도) */ }
   try { splitPackSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 */ }
   try { hqPackFix_(); } catch (e) { /* 실패해도 화면은 열림 (다음에 다시 시도) */ }
+  try { packResidue_(); } catch (e) { /* 실패해도 화면은 열림 (다음에 다시 시도) */ }
   try { pruneOrphanMarks_(); } catch (e) { /* 정리 실패해도 화면은 열림 */ }
   return (loaderMode_() ? HtmlService.createHtmlOutput(L_html()) : HtmlService.createHtmlOutputFromFile('Index'))
     .setTitle('올투게더나우 재고관리')
