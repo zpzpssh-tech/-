@@ -72,6 +72,7 @@ header.top > .locs { flex: 1 1 360px; justify-content: flex-end; }
 #locs .loc:hover { transform: translateY(-1px); }
 #locs .loc { height: auto !important; min-height: 0; display: block; line-height: 1.25; padding: 10px 14px; border: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #locs .loc span { display: block; margin-top: 2px; }
+#lm-table td.n, #lm-table th.n { white-space: nowrap; } #lm-table td.code { white-space: nowrap; }
 @media (max-width: 860px) { #locs { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: none; } #locs .loc { padding: 8px 10px; } }
 .loc { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 0; box-shadow: var(--shadow); }
 .loc b { display: block; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
@@ -1018,6 +1019,15 @@ tbody tr:hover td { background: var(--sunken); }
     <div class="row"><span class="grow"></span><button class="ghost" id="da-cancel">취소</button><button class="danger" id="da-go" disabled>전부 삭제</button></div>
   </div>
 </div>
+<div class="modal-bg" id="locmodal" hidden>
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="lm-title" style="max-height:88vh;display:flex;flex-direction:column;gap:10px;width:min(940px,96vw);max-width:96vw">
+    <div class="row"><h3 id="lm-title" class="grow" style="margin:0"></h3><button class="ghost" id="lm-close" aria-label="닫기">닫기 ✕</button></div>
+    <div class="chips" id="lm-tabs"></div>
+    <div class="row"><input id="lm-q" class="grow" placeholder="상품 이름·옵션·코드로 찾기" autocomplete="off"><label class="small" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="lm-zero"> 0개도 보기</label></div>
+    <div class="tablebox" style="overflow:auto;min-height:0;flex:1"><table id="lm-table"></table></div>
+    <div class="row"><span class="small muted grow" id="lm-sum"></span><button class="ghost" id="lm-xlsx">엑셀 받기</button><button id="lm-stock">재고 화면에서 카드로 보기</button></div>
+  </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -1314,11 +1324,54 @@ function renderLocs() {
   $('locs').innerHTML = tiles.map(([l, label, n]) => `<button type="button" class="loc${(S.stLoc || '') === l ? ' on' : ''}" data-loc="${l}" title="${l ? label + ' 재고만 보기' : '전체 재고 보기'}"><b>${v(n)}</b><span>${label}</span></button>`).join('');
 }
 // 위 칸을 누르면 그 창고 재고만 (전체를 누르면 모두) — 화면 이동 없음
-function setStLoc(l) {   // 보고 있는 화면은 그대로 두고, 재고 화면의 창고 필터만 바꿈
-  S.stLoc = l || ''; renderLocs();
-  if (S.view === 'stock') renderStock();
-  else toast(S.stLoc ? `📍 ${LOC[S.stLoc]} 선택 — 재고 화면에서 이 창고 재고만 보여요` : '📍 전체 재고 보기로 바꿨어요');
+function setStLoc(l) {   // 재고 화면: 카드를 그 창고 기준으로 거름 · 다른 화면: 그 자리에서 창고 재고 목록 창을 띄움 (화면 이동 없음)
+  if (S.view === 'stock') { S.stLoc = l || ''; renderLocs(); renderStock(); return; }
+  openLocModal(l || '');
 }
+/* ---------- 창고별 재고 목록 창 ---------- */
+const LM_TABS = [['hq', '본사창고'], ['fassto', '파스토'], ['hck', '쿠팡 휴책'], ['ycu', '쿠팡 유큐어'], ['', '전체']];
+function openLocModal(l) {
+  if (!ready()) { toast('재고를 불러오는 중입니다'); return; }
+  S.lmLoc = l; $('lm-q').value = ''; $('locmodal').hidden = false; renderLocModal(); setTimeout(() => $('lm-q').focus(), 50);
+}
+function lmRows() {
+  const l = S.lmLoc, q = norm($('lm-q').value).toLowerCase(), zero = $('lm-zero').checked, st = ledger(stockWin()), out = [];
+  for (const [code, r] of st) {
+    const s = S.skus.get(code) || { name: '(등록 안 된 SKU)', option: '', part: '' };
+    const n = l ? r[l] || 0 : r.have;
+    if (!zero && !n) continue;
+    if (s.active === false && !n) continue;
+    if (q) { const t = `${code} ${s.name} ${s.option || ''} ${s.part || ''}`.toLowerCase(); if (!q.split(' ').filter(Boolean).every((w) => t.includes(w))) continue; }   // 띄어쓰기로 여러 단어
+    out.push({ code, s, r, n });
+  }
+  return out.sort((a, b) => b.n - a.n || a.code.localeCompare(b.code));
+}
+function renderLocModal() {
+  const l = S.lmLoc, rows = lmRows(), name = l ? LOC[l] : '전체';
+  $('lm-title').textContent = `📍 ${name} 재고`;
+  $('lm-tabs').innerHTML = LM_TABS.map(([k, t]) => `<button type="button" class="chip" data-lmloc="${k}" aria-pressed="${k === l}">${t}</button>`).join('');
+  const cols = l ? [] : WH.filter((w) => w !== 'coupang' || rows.some((x) => x.r.coupang));
+  $('lm-table').innerHTML = `<thead><tr><th>코드</th><th>상품</th><th>부위</th>${l ? `<th class="n">${esc(name)}</th>` : cols.map((w) => `<th class="n">${esc(WH_SHORT[w])}</th>`).join('') + '<th class="n">합계</th>'}</tr></thead><tbody>` +
+    (rows.length ? rows.map(({ code, s, r, n }) => `<tr data-lmsku="${esc(code)}" style="cursor:pointer"><td class="code">${esc(code)}</td><td>${esc(s.name)} <span class="muted">${esc(s.option || '')}</span></td><td class="muted small">${esc(s.part || '')}</td>` +
+      (l ? `<td class="n ${n < 0 ? 'neg' : ''}"><b>${fmt(n)}</b></td>` : cols.map((w) => `<td class="n ${r[w] < 0 ? 'neg' : ''}">${r[w] ? fmt(r[w]) : '<span class="muted">0</span>'}</td>`).join('') + `<td class="n"><b>${fmt(n)}</b></td>`) + '</tr>').join('')
+      : `<tr><td class="empty" colspan="9">${norm($('lm-q').value) ? '찾는 상품이 없어요' : '이 창고에 재고가 있는 상품이 없어요'}</td></tr>`) + '</tbody>';
+  const tot = rows.reduce((a, x) => a + x.n, 0), neg = rows.filter((x) => x.n < 0).length;
+  $('lm-sum').innerHTML = `상품 <b>${fmt(rows.length)}</b>종 · 합계 <b>${fmt(tot)}</b>개` + (neg ? ` · <span style="color:var(--bad)">마이너스 ${neg}종</span>` : '') + ' · 많은 순';
+}
+$('locmodal').addEventListener('click', (e) => {
+  if (e.target.id === 'locmodal' || e.target.id === 'lm-close') { $('locmodal').hidden = true; return; }
+  const t = e.target.closest('[data-lmloc]'); if (t) { S.lmLoc = t.dataset.lmloc; renderLocModal(); return; }
+  if (e.target.id === 'lm-stock') { $('locmodal').hidden = true; S.stLoc = S.lmLoc; location.hash = '#stock'; renderLocs(); return; }
+  if (e.target.id === 'lm-xlsx') {
+    const l = S.lmLoc, rows = lmRows(), cols = l ? [l] : WH.filter((w) => w !== 'coupang' || rows.some((x) => x.r.coupang));
+    xlsxDownload(`재고_${l ? LOC[l] : '전체'}_${today()}.xlsx`, '재고', [['코드', '상품명', '옵션', '부위', ...cols.map((w) => LOC[w]), ...(l ? [] : ['합계'])], ...rows.map(({ code, s, r, n }) => [code, s.name, s.option || '', s.part || '', ...cols.map((w) => r[w] || 0), ...(l ? [] : [n])])]);
+    return;
+  }
+  const row = e.target.closest('[data-lmsku]'); if (row) { $('locmodal').hidden = true; openSku(row.dataset.lmsku); }
+});
+$('lm-q').addEventListener('input', renderLocModal);
+$('lm-zero').addEventListener('change', renderLocModal);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('locmodal').hidden) $('locmodal').hidden = true; });
 $('locs').addEventListener('click', (e) => { const b = e.target.closest('[data-loc]'); if (b) setStLoc(b.dataset.loc); });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-stloc]'); if (b) setStLoc(''); });
 
@@ -3736,7 +3789,7 @@ document.addEventListener('scroll', (e) => { if (skuPop && Date.now() - skuPop.a
  * 새 버전이 서버에 준비되면, 하던 일이 없을 때(창·저장 중·입력 중·엑셀 반영 중이 아닐 때) 알아서 새 버전으로 다시 엽니다. */
 function idleForUpdate() {
   const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.id !== 'gsearch';
-  return ready() && $('modal').hidden && $('skumodal').hidden && $('pmodal').hidden && $('regmodal').hidden && $('delmodal').hidden &&
+  return ready() && $('modal').hidden && $('skumodal').hidden && $('pmodal').hidden && $('regmodal').hidden && $('delmodal').hidden && $('locmodal').hidden &&
     !(S.savingN > 0) && !S.up && !S.memoDirty && !typing && !(typeof skuPop !== 'undefined' && skuPop);
 }
 function goNewVersion() {
