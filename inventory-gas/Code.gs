@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.21';
+const APP_VERSION = '2026-11-30.22';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -224,6 +224,28 @@ function splitSkus_() {
 /** 한 번만: 포장 단위가 다른 상품 나누기 (TFCC WR01 → 1p 포장 WR01-1P · 2p 포장 WR01-2P). 예전 상품은 숨김(기록 그대로).
  * 연결표·매칭규칙은 글자에 2p/양쪽/2개면 2P(1세트), 1p/한쪽/1개면 1P로 바꾸고, 알 수 없으면 지움. 수량은 보정 파일로 넣음 */
 const SKU_PACKS = [{ from: 'WR01', to: [['WR01-1P', '1p', /1\s*p|한쪽|1\s*개|1\s*세트/i], ['WR01-2P', '2p', /2\s*p|양쪽|2\s*개|2\s*세트/i]] }];
+/** 본사창고는 낱개(1p)로만 셈: 본사에서 나가는 2p 세트는 1p 2개로 뺌 (판매·이동 모두. 실사 조정은 그대로) */
+const HQ_AS = { 'WR01-2P': ['WR01-1P', 2] };
+function hqPack_(m) {
+  const a = m && m.loc === 'hq' && m.type !== 'adjust' && HQ_AS[String(m.sku || '').toUpperCase()];
+  if (!a) return m;
+  return Object.assign({}, m, { sku: a[0], qty: Number(m.qty) * a[1], price: Number(m.price) ? Number(m.price) / a[1] : m.price, usd: Number(m.usd) ? Number(m.usd) / a[1] : m.usd, memo: ((m.memo ? m.memo + ' · ' : '') + m.sku + ' ' + Math.abs(Number(m.qty)) + '세트 → ' + a[0] + ' ' + Math.abs(Number(m.qty) * a[1]) + '개 (본사는 1p로 셈)').slice(0, 300) });
+}
+/** 예전에 본사창고에서 2p로 빠진 기록을 1p×2로 바꿈 (한 번만) */
+function hqPackFix_() {
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty('HQ_PACK_1')) return;
+  withLock_(() => {
+    const sh = tab_(book_(), TABS.MOVE), vals = rows_(TABS.MOVE);
+    vals.forEach((r, i) => {
+      const a = HQ_AS[str_(r[4]).toUpperCase()];
+      if (!a || str_(r[3]) !== LOC_LABEL.hq || str_(r[2]) === MOVE_LABEL.adjust) return;
+      const m = hqPack_({ loc: 'hq', type: 'x', sku: str_(r[4]), qty: num_(r[5]), memo: str_(r[6]) });
+      sh.getRange(i + 2, 5, 1, 3).setValues([[m.sku, m.qty, m.memo]]);
+    });
+    P.setProperty('HQ_PACK_1', now_());
+  });
+}
 function splitPackSkus_() {
   const P = PropertiesService.getScriptProperties();
   if (P.getProperty('SPLIT_PACK_1')) return;
@@ -264,6 +286,7 @@ function doGet() {
   try { mergeSkus_(); } catch (e) { /* 합치기 실패해도 화면은 열림 (다음에 다시 시도) */ }
   try { splitSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 (다음에 다시 시도) */ }
   try { splitPackSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 */ }
+  try { hqPackFix_(); } catch (e) { /* 실패해도 화면은 열림 (다음에 다시 시도) */ }
   try { pruneOrphanMarks_(); } catch (e) { /* 정리 실패해도 화면은 열림 */ }
   return (loaderMode_() ? HtmlService.createHtmlOutput(L_html()) : HtmlService.createHtmlOutputFromFile('Index'))
     .setTitle('올투게더나우 재고관리')
@@ -415,6 +438,7 @@ function getData() {
 function moveRows_(list, batchLabel) {
   const given = (list.find((m) => m && m.batch) || {}).batch;
   const batch = given ? String(given).slice(0, 40) : Utilities.getUuid().slice(0, 13), at = now_(), by = me_();
+  list = list.map(hqPack_);
   return list.map((m) => [
     m.id ? String(m.id).slice(0, 40) : Utilities.getUuid().slice(0, 13), m.date, MOVE_LABEL[m.type] || m.type, LOC_LABEL[m.loc] || m.loc,
     m.sku, Number(m.qty), m.memo || '', batch, batchLabel || '', at, by, m.partner || '', Number(m.price) || '', Number(m.usd) || '', Number(m.fx) || '',

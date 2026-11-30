@@ -1135,10 +1135,18 @@ const INSTANT = {
 function nowText() { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 19).replace('T', ' '); }
 function newId() { return (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2) + Date.now().toString(16)).replace(/-/g, '').slice(0, 13); }
 // 기록 줄에 ID를 미리 붙여 화면에 넣음 (서버도 같은 ID로 저장)
+// 본사창고는 낱개(1p)로만 셈: 본사에서 나가는 2p 세트는 1p 2개로 (서버 hqPack_와 같은 규칙)
+const HQ_AS = { 'WR01-2P': ['WR01-1P', 2] };
+function hqPack(m) {
+  const a = m && m.loc === 'hq' && m.type !== 'adjust' && HQ_AS[String(m.sku || '').toUpperCase()];
+  if (!a) return m;
+  return { ...m, sku: a[0], qty: Number(m.qty) * a[1], price: Number(m.price) ? Number(m.price) / a[1] : m.price, usd: Number(m.usd) ? Number(m.usd) / a[1] : m.usd,
+    memo: ((m.memo ? m.memo + ' · ' : '') + m.sku + ' ' + Math.abs(Number(m.qty)) + '세트 → ' + a[0] + ' ' + Math.abs(Number(m.qty) * a[1]) + '개 (본사는 1p로 셈)').slice(0, 300) };
+}
 function addLocalMoves(list, label) {
   if (!list || !list.length) return;
   const batch = list.find((m) => m.batch)?.batch || newId(), at = nowText();
-  const add = list.map((m) => { if (!m.id) m.id = newId(); m.batch = batch; return { id: m.id, date: m.date, type: m.type, loc: m.loc, sku: m.sku, qty: Number(m.qty) || 0, memo: m.memo || '', batch, batchLabel: label || '', at, by: S.me, partner: m.partner || '', price: Number(m.price) || 0, usd: Number(m.usd) || 0, fx: Number(m.fx) || 0 }; });
+  const add = list.map((m0) => { if (!m0.id) m0.id = newId(); m0.batch = batch; const m = hqPack(m0); return { id: m.id, date: m.date, type: m.type, loc: m.loc, sku: m.sku, qty: Number(m.qty) || 0, memo: m.memo || '', batch, batchLabel: label || '', at, by: S.me, partner: m.partner || '', price: Number(m.price) || 0, usd: Number(m.usd) || 0, fx: Number(m.fx) || 0 }; });
   S.moves.push(...add);
 }
 // 지금 화면 데이터를 서버 응답 모양으로 (applyData에 그대로 넣을 수 있게)
@@ -2064,7 +2072,7 @@ async function saveRecord() {
   // 빠르게: 화면에는 바로 반영하고 창을 닫은 뒤, 시트 저장은 뒤에서 (실패하면 되돌리고 알려 줌)
   const label = FORMS[S.form].label, doneMsg = FORMS[S.form].mode === 'count' ? '실사 수량으로 재고를 맞췄습니다' : `${SUBLABEL[S.form]} 기록했습니다`;
   const tag = 'tmp' + Date.now() + Math.random().toString(36).slice(2, 6);
-  const temp = out.map((m, i) => ({ ...m, id: tag + '-' + i, batch: tag, batchLabel: label, at: new Date().toISOString().slice(0, 19).replace('T', ' '), by: S.me, qty: Number(m.qty) || 0, price: Number(m.price) || 0, memo: m.memo || '', partner: m.partner || '', saving: true }));
+  const temp = out.map(hqPack).map((m, i) => ({ ...m, id: tag + '-' + i, batch: tag, batchLabel: label, at: new Date().toISOString().slice(0, 19).replace('T', ' '), by: S.me, qty: Number(m.qty) || 0, price: Number(m.price) || 0, memo: m.memo || '', partner: m.partner || '', saving: true }));
   S.moves.push(...temp); indexMoves(temp); S.ver++;
   S.lines = []; $('rc-memo').value = '';
   closeProduct(); renderPicker(); refresh();
