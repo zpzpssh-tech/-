@@ -33,7 +33,7 @@ const TABS = {
   ORDER: { name: '처리주문', head: ['상품주문번호', '출고일', '파일', '기록시각', '기록묶음'] },   // 기록묶음 = 이 주문으로 생긴 입출고 기록 묶음 (기록을 지우면 같이 지움)
   // 클라우드 PC의 주문 수집 프로그램 → 연결 다리(Bridge)가 채우는 탭. 이 프로그램은 읽기만 함
   API: { name: 'API주문', head: ['상품주문번호', '채널', '계정', '주문일시', '주문상태', '클레임상태', '배송속성', '상품번호', '상품명', '옵션정보', '수량', '판매자관리코드', '옵션관리코드', '수정시각'] },
-  UPLOAD: { name: '업로드', head: ['서명', '파일명', '차감수량', '기록시각', '기록자'] },
+  UPLOAD: { name: '업로드', head: ['서명', '파일명', '차감수량', '기록시각', '기록자', '기록묶음'] },
 };
 // 시트에는 사람이 읽기 쉬운 한글로 저장하고, 프로그램 안에서는 코드로 씁니다.
 const MOVE_LABEL = {
@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-11-30.14';
+const APP_VERSION = '2026-11-30.15';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -244,7 +244,7 @@ let BOOK_ = null;
 const SHEET_ = {};
 let LITE_ = false;
 // 탭 제목줄 점검은 프로그램이 바뀌었을 때 한 번만 (매번 하면 탭마다 읽기가 한 번씩 늘어남). 탭/열을 추가하면 이 값을 바꿀 것.
-const SCHEMA_VER = '2026-11-30';
+const SCHEMA_VER = '2026-12-01';
 let SCHEMA_OK_ = null;
 function schemaOk_() { if (SCHEMA_OK_ === null) SCHEMA_OK_ = PropertiesService.getScriptProperties().getProperty('SCHEMA') === SCHEMA_VER; return SCHEMA_OK_; }   // true면 getData가 사진을 빼고 보냄 (저장할 때마다 큰 사진을 다시 받지 않도록)
 function book_() {
@@ -290,9 +290,11 @@ function append_(t, rows) {
   if (!rows.length) return;
   const sh = tab_(book_(), t);
   const start = sh.getLastRow() + 1;
-  const rng = sh.getRange(start, 1, rows.length, t.head.length);
+  // 줄마다 칸 수가 달라도 저장되게: 제목 칸 수와 가장 긴 줄 중 큰 쪽에 맞춰 빈칸을 채움 (칸 수가 다르면 구글 시트가 거부함)
+  const w = Math.max(t.head.length, ...rows.map((r) => r.length));
+  const rng = sh.getRange(start, 1, rows.length, w);
   rng.setNumberFormat('@');
-  rng.setValues(rows.map((r) => r.map((c) => (c === null || c === undefined ? '' : String(c)))));
+  rng.setValues(rows.map((r) => { const o = r.map((c) => (c === null || c === undefined ? '' : String(c))); while (o.length < w) o.push(''); return o; }));
 }
 function putRow_(t, rowIndex0, row) {
   const r = tab_(book_(), t).getRange(rowIndex0 + 2, 1, 1, row.length);
