@@ -243,7 +243,8 @@ button.big { height: 44px; padding: 0 26px; font-size: 15px; border-radius: 10px
 .card .cname b { font-size: 14.5px; }
 .cbig { font-size: 13px; color: var(--muted); }
 .cbig b { font-size: 26px; font-weight: 800; color: var(--fg); letter-spacing: -0.02em; margin-right: 2px; }
-.gauge { height: 8px; background: var(--sunken); border-radius: 99px; overflow: hidden; }
+.gauge { height: 8px; background: var(--sunken); border-radius: 99px; overflow: hidden; position: relative; }
+.gauge .mark { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--fg); opacity: .35; }
 .gauge i { display: block; height: 100%; border-radius: 99px; background: var(--ok); }
 .st-bad .gauge i { background: var(--bad); } .st-warn .gauge i { background: var(--warn); } .st-none .gauge i { background: var(--line-strong); }
 .cdays { font-size: 13px; font-weight: 600; }
@@ -657,11 +658,11 @@ tbody tr:hover td { background: var(--sunken); }
       <div class="tablebox" id="st-tablebox" hidden><table id="st-table"></table></div>
       <details class="small muted">
         <summary>숫자는 이렇게 계산해요</summary>
-        <p><b>보유</b> = 본사창고 + 파스토 (지금 팔 수 있는 수량). <b>오는 중</b> = 공장에 주문했지만 아직 안 온 수량.<br>
+        <p><b>보유</b> = 본사창고 + 파스토 + 쿠팡 그로스(휴책·유큐어). 막대의 <b>가운데 선</b>이 '주문할 시점'이고, 선보다 왼쪽이면 지금 주문할 때입니다. <b>오는 중</b> = 공장에 주문했지만 아직 안 온 수량.<br>
         <b>버틸 수 있는 날</b> = 보유 ÷ 하루 평균 판매량. 판매량은
-        <select id="st-win" style="height:26px;padding:0 6px"><option value="30">최근 30일</option><option value="60" selected>최근 60일</option><option value="90">최근 90일</option></select> 기준입니다.<br>
+        <select id="st-win" style="height:26px;padding:0 6px"><option value="30">최근 30일</option><option value="60" selected>최근 60일</option><option value="90">최근 90일</option></select> 기준입니다 (기록이 그보다 짧으면 기록이 있는 날 수로 나눕니다).<br>
         <b>지금 주문하세요</b> = 보유+오는 중이 "하루 판매량 × 리드타임(주문~입고 일수) + 안전재고"보다 적을 때. <b>추천 주문량</b>은 도착 후 60일 판매분까지 채우는 양(50개 단위)입니다.
-        로켓 센터 재고는 쿠팡 소유라 넣지 않습니다.</p>
+        로켓배송(쿠팡이 사 간 것) 재고는 쿠팡 소유라 넣지 않습니다.</p>
       </details>
     </div>
   </section>
@@ -1270,11 +1271,16 @@ function ledger(win) {
     }
     if (r[mv.loc] !== undefined) r[mv.loc] += q;
   }
+  // 판매 기록이 시작된 날부터 오늘까지가 고른 기간(30·60·90일)보다 짧으면 그 기간으로 나눔 (예: 11/27부터 기록 → 3일)
+  let start = ''; for (const mv of S.moves) if (mv.loc !== 'pending' && mv.date && (!start || mv.date < start)) start = mv.date;
+  const span = start ? Math.round((new Date(today() + 'T12:00:00') - new Date(start + 'T12:00:00')) / 86400000) : win;
+  const effWin = Math.max(1, Math.min(win, span));
   for (const [code, r] of m) {
     const s = S.skus.get(code) || {};
     const lead = Number(s.lead) || 50, safety = Number(s.safety) || 0;
     r.unit = r.avg > 0 ? r.avg : r.base;
-    r.daily = r.sold / win;
+    r.win = effWin; r.lead = lead; r.safety = safety;
+    r.daily = r.sold / effWin;
     r.have = whSum(r);
     r.avail = r.have + r.pending;
     r.value = Math.max(r.have, 0) * r.unit;
@@ -1402,15 +1408,17 @@ function statusCounts() {
   for (const { r } of stockRows('', '', '')) { c.all++; if (r.status === 'nostock') { c.nostock++; continue; } if (r.status === 'bad') c.bad++; else if (r.status === 'warn') c.warn++; else c.ok++; if (r.hq < 0 || r.fassto < 0) c.neg++; }
   return c;
 }
-const daysWord = (r) => (r.status === 'nostock' ? (r.sold || r.have < 0 ? `아직 재고를 안 넣었어요 · 출고 ${fmt(-r.have)}개 기록됨` : '아직 재고를 안 넣었어요') : r.have < 0 ? '재고가 마이너스예요 · 빠진 기록이 있는지 확인하세요' : r.daily === 0 ? '최근 판매가 없어요' : r.days > 365 ? '1년 넘게 버틸 수 있어요' : `약 ${fmt(r.days)}일 버틸 수 있어요`);
+const daysWord = (r) => (r.status === 'nostock' ? (r.sold || r.have < 0 ? `아직 재고를 안 넣었어요 · 출고 ${fmt(-r.have)}개 기록됨` : '아직 재고를 안 넣었어요') : r.have < 0 ? '재고가 마이너스예요 · 빠진 기록이 있는지 확인하세요' : (r.daily === 0 ? '최근 판매가 없어요' : (r.days > 365 ? '1년 넘게 버틸 수 있어요' : `약 ${fmt(r.days)}일 버틸 수 있어요`) + ` · 하루 ${(Math.round(r.daily * 10) / 10).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}개`)
+  + (r.status === 'bad' || r.status === 'warn' ? ` · 주문할 시점 ${fmt(r.point)}개${r.daily === 0 ? '(안전재고)' : ''}` : ''));
 function stockCard({ code, s, r }) {
   const lead = Number(s.lead) || 50;
-  const pct = r.have <= 0 ? 2 : r.days === Infinity ? 100 : Math.max(4, Math.min(100, (r.days / (lead * 2)) * 100));
+  // 막대 = (보유 + 오는 중) ÷ (주문할 시점 × 2). 가운데 선이 '주문할 시점' → 선보다 왼쪽이면 지금 주문
+  const pct = r.avail <= 0 ? 0 : r.point > 0 ? Math.max(3, Math.min(100, (r.avail / (r.point * 2)) * 100)) : 100;
   return `<button type="button" class="card st-${r.status}" data-sku="${esc(code)}">
     <div class="ctop"><span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span><span class="code">${esc(code)}</span></div>
     <div class="cname" style="display:flex;gap:8px;align-items:center">${photoOf(productKeyOf(s)) ? `<img class="thumb-s" src="${photoOf(productKeyOf(s))}" alt="">` : ''}<span><b>${esc(s.name)}</b> <span class="muted">${esc(s.option || '')}</span></span></div>
     <div class="cbig">${S.stLoc ? `${esc(WH_SHORT[S.stLoc])}에 ` : ''}<b>${fmt(S.stLoc ? r[S.stLoc] : r.have)}</b>개 있어요${S.stLoc ? ` <span class="muted small">(전체 ${fmt(r.have)})</span>` : ''}</div>
-    <div class="gauge" aria-hidden="true"><i style="width:${pct}%"></i></div>
+    <div class="gauge" title="가운데 선 = 주문할 시점 (${fmt(r.point)}개)"><i style="width:${pct}%"></i>${r.point > 0 && r.status !== 'none' && r.status !== 'nostock' ? '<b class="mark"></b>' : ''}</div>
     <div class="cdays">${daysWord(r)}</div>
     <div class="cloc">${WH.filter((l) => l === 'hq' || l === 'fassto' || r[l]).map((l) => `${WH_SHORT[l]} ${fmt(r[l])}`).join(' · ')}${r.pending ? ` · 오는 중 ${fmt(r.pending)}` : ''}</div>
     ${(r.status === 'bad' || r.status === 'warn') && r.suggest ? `<div class="csug">추천 주문량 <b>${fmt(r.suggest)}개</b></div>` : ''}
