@@ -3,7 +3,7 @@
 //          → 재고관리 프로그램(구글)이 그 파일을 읽음. 키는 이 PC에만 있고 파일에는 들어가지 않음.
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), readline = require('readline');
-const VER = '2026-12-01.1';
+const VER = '2026-12-01.2';
 const OUT_NAME = 'atgn_ecount.json';
 
 const ymd = (d) => { const z = new Date(d.getTime() + 9 * 3600000); return z.toISOString().slice(0, 10).replace(/-/g, ''); };   // 한국 날짜
@@ -68,7 +68,13 @@ async function job(dir, c, quiet) {
   const ip = await publicIp();
   const out = { ver: VER, at: nowKst(), pc: os.hostname(), ip, test: !!c.test, com: c.com, user: c.user, ok: false, error: '', probe: [] };
   try {
-    const s = await login(c);
+    let s;
+    try { s = await login(c); } catch (e) {
+      // '테스트용 인증키입니다' = 테스트 키를 실제 서버로 보냄 (또는 반대) → 서버를 바꿔서 한 번 더
+      if (!/테스트|test|실서버|운영/i.test(String(e.message))) throw e;
+      c.test = !c.test; s = await login(c); out.test = c.test;
+      try { fs.writeFileSync(confPath(dir), JSON.stringify(c, null, 1), 'utf8'); } catch (e2) { /* 무시 */ }
+    }
     out.zone = s.zone; out.ok = true;
     for (const [label, p, body] of probes()) {
       await sleep(1200);
@@ -101,8 +107,8 @@ async function setup(dir) {
   const com = (await ask(rl, `회사코드${old.com ? ` [${old.com}]` : ''}: `)) || old.com || '';
   const user = (await ask(rl, `사용자 ID (API 발급ID)${old.user ? ` [${old.user}]` : ''}: `)) || old.user || '';
   const key = (await ask(rl, `API 인증키${old.key ? ' [저장된 키 그대로: Enter]' : ''}: `)) || old.key || '';
-  const t = (await ask(rl, `테스트 키인가요? (y/n)${old.test !== undefined ? ` [${old.test ? 'y' : 'n'}]` : ' [y]'}: `)).toLowerCase();
-  const test = t ? t.startsWith('y') : old.test !== undefined ? !!old.test : true;
+  const t = (await ask(rl, `테스트 키인가요? (y/n)${old.test !== undefined ? ` [${old.test ? 'y' : 'n'}]` : ' [y]'}: `)).toLowerCase().replace(/[^a-zㄱ-힣]/g, '');
+  const test = /^(y|ㅛ|예|네)/.test(t) ? true : /^(n|ㅜ|아니)/.test(t) ? false : old.test !== undefined ? !!old.test : true;   // 엉뚱한 글자는 그대로 (어차피 틀리면 자동으로 바꿔 접속)
   let drive = findDrive(), outDir = old.outDir || (drive ? path.join(drive, 'ATGN') : '');
   if (!outDir) {
     console.log('\n구글 드라이브(데스크톱) 폴더를 찾지 못했습니다. https://www.google.com/drive/download/ 에서 "Google Drive 데스크톱"을 설치하고,');

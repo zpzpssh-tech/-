@@ -38,10 +38,17 @@ $vbs = Join-Path $dir 'ecount-run-hidden.vbs'
 $q = '""'
 $vbsBody = "Set sh = CreateObject(""WScript.Shell"")`r`nsh.CurrentDirectory = ""$dir""`r`nsh.Run ""$q$nodeExe$q $q$dir\ecount-launcher.js$q"", 0, True`r`n"
 [IO.File]::WriteAllText($vbs, $vbsBody, [Text.Encoding]::Unicode)
-schtasks /Create /SC HOURLY /MO 1 /TN 'ATGN-ecount' /TR "wscript.exe `"$vbs`"" /F | Out-Null
+# (사용자 이름에 띄어쓰기가 있어도 되도록 schtasks 대신 작업 스케줄러 명령 사용) 매일 0시부터 1시간마다, 꺼져 있다 켜지면 바로 한 번
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('"' + $vbs + '"') -WorkingDirectory $dir
+$trigger = New-ScheduledTaskTrigger -Daily -At '00:00'
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At '00:00' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+Unregister-ScheduledTask -TaskName 'ATGN-ecount' -Confirm:$false -ErrorAction SilentlyContinue
+Register-ScheduledTask -TaskName 'ATGN-ecount' -Action $action -Trigger $trigger -Settings $settings -Description '올투게더나우 이카운트 연결 (1시간마다)' | Out-Null
+if (Get-ScheduledTask -TaskName 'ATGN-ecount' -ErrorAction SilentlyContinue) { Write-Host '   1시간마다 자동 실행 등록 완료' -ForegroundColor Green } else { Write-Host '   자동 실행 등록 실패 - 이 화면을 캡처해서 보내 주세요' -ForegroundColor Red }
 
 Write-Host ''
 Write-Host '설치가 끝났습니다. 1시간마다 이카운트에 접속해 결과를 구글 드라이브 ATGN 폴더로 보냅니다.' -ForegroundColor Green
 Write-Host ("기록 보기: " + (Join-Path $dir 'ecount-log.txt'))
 Write-Host ("설정 다시 하기: 이 설치 파일을 다시 실행")
-Write-Host '멈추려면: schtasks /Delete /TN ATGN-ecount /F'
+Write-Host '멈추려면: Unregister-ScheduledTask -TaskName ATGN-ecount'
