@@ -2255,7 +2255,7 @@ function readOrders(file) {
   }, (msg) => { S.up = null; $('up-body').innerHTML = `<div class="banner">${msg}</div>`; });
 }
 /* ---------- 이카운트 '쇼핑몰 주문관리(주문관리진행단계)' 엑셀 ----------
- * 품목명(ERP)으로 SKU를 찾고, 사이즈는 주문옵션에 적힌 것을 먼저 씀 (이카운트 품목 연결이 사이즈를 틀리게 잡은 경우가 있어서).
+ * 품목명(ERP)으로 SKU를 찾음. 사이즈도 품목명(ERP) 기준 (품목명에 사이즈가 없을 때만 주문옵션의 사이즈).
  * 주문 열쇠 = 'EC-쇼핑몰코드-주문번호' (다른 쇼핑몰과 번호가 겹쳐도 안전) · 출고완료(강제출고완료 포함)만 · 본사창고에서 뺌 */
 const EC_SKIP_MALL = /네이버|스마트\s*스토어|쿠팡/;   // 이 프로그램이 따로 빼는 곳 → 두 번 빠지지 않게 제외
 function ecSetup(u) {
@@ -2277,6 +2277,7 @@ const ecSide = (t, base) => (/양쪽|좌우|양손|set/i.test(t) ? `${base}-LT+$
 // [품목명(ERP)에 이것이 있으면, (품목명, 옵션, 사이즈) → [SKU, 배수]]. 배수 = 주문 1개에 나가는 재고 수 (상품 '세는 단위' 기준)
 const EC_RULES = [
   [/실리콘\s*손목/, () => ['__skip', 1]],
+  [/바지\s*걸이/, () => ['__skip', 1]],                                            // 보호대 아님 → 재고 차감 안 함
   [/TFCC|일자형/i, (n) => [/2\s*p/i.test(n) ? 'WR01-2P' : 'WR01-1P', 1]],
   [/쫀쫀\s*손목|스트랩\s*손목/, (n) => ['WR02-' + (ecCol(n) || 'BK'), 1]],          // 2p 1세트 = 재고 1
   [/꽉쪼아\s*손목/, (n, o) => { const t = n + ' ' + o; return [/양손/.test(t) ? 'WR07-LH+WR07-RH' : /오른/.test(t) ? 'WR07-RH' : /왼/.test(t) ? 'WR07-LH' : '', 1]; }],
@@ -2305,9 +2306,9 @@ function ecMatch(name, opt) {
   const n = norm(name), o = norm(opt), rule = EC_RULES.find(([re]) => re.test(n));
   if (!rule) return null;
   const zo = ecSize(o), zn = ecSize(n);
-  for (const z of [zo, zn]) {
+  for (const z of [zn, zo]) {   // 품목명(ERP)의 사이즈가 먼저
     const [sku, mult] = rule[1](n, o, z) || [];
-    if (sku && skuOk(sku) && (z || !/-$/.test(sku))) return { sku, mult, memo: '배수고정 (이카운트 품목명)', note: z === zo && zn && zo !== zn ? `옵션 사이즈 ${zo}로 뺌 (품목명(ERP)은 ${zn})` : '' };
+    if (sku && skuOk(sku) && (z || !/-$/.test(sku))) return { sku, mult, memo: '배수고정 (이카운트 품목명)' };
   }
   return null;
 }
