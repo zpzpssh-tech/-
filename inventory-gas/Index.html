@@ -2429,7 +2429,7 @@ function upResolve(e) {
   const u = S.up, mapped = S.maps.get(hash(e.key));
   // 엑셀에 SKU 코드(예: BK-004-BK)가 그대로 적혀 있으면 바로 연결
   const codeHit = !mapped ? (`${e.name} ${e.opt}`.toUpperCase().match(/[A-Z0-9][A-Z0-9_\-.]*/g) || []).find((t) => S.skus.has(t)) : null;
-  const rule = !mapped ? (codeHit ? { sku: codeHit, mult: 1 } : (u.ecount && (matchRule(e.name, e.opt, true) || ecMatch(e.name, e.opt))) || matchRule(e.name, e.opt)) : null;
+  const rule = !mapped ? (codeHit ? { sku: codeHit, mult: 1 } : ((u.ecount || u.po) && (matchRule(e.name, e.opt, true) || ecMatch(e.name, e.opt))) || matchRule(e.name, e.opt)) : null;
   const guess = packMult(e.name, e.opt);   // 한쪽 1개 · 1쌍 2개
   const base = mapped || (rule ? { sku: rule.sku, mult: ruleMult(rule, guess) } : null);
   const sku = u.pick[e.key] ?? (base ? base.sku : '');
@@ -3198,9 +3198,10 @@ async function loadPoSheet() {
     if (r.values.length < 2) { S.up = null; renderUpload(); $('up-body').innerHTML = `<div class="banner info">${r.tabs.length ? '입고 탭에 내용이 없습니다.' : `<b>${md(from)} 이후에 생긴 '날짜 입고' 탭이 아직 없습니다.</b> 새 입고 탭이 생기면 자동 입고가 넣어 줍니다.`}<br>미리 상품을 연결해 두려면 <b>이 날짜부터</b>를 예전 날짜(예: 11/24)로 바꿔 [입고 탭 가져오기] → SKU 고르기 → <b>[연결만 기억 (입고 안 함)]</b>을 누르세요. 재고는 바뀌지 않습니다.</div>`; return; }
     const header = r.values[0].map((x, i) => norm(x) || `열 ${i + 1}`), ci = (l) => guessCol(header, l);
     const cName = (() => { const i = ci(['품목명', '제품명', '품명', '상품명', '모델명', '품목', '제품', '모델', '내용', 'DESCRIPTIONS', 'DESCRIPTION']); return i >= 0 ? i : 2; })();
-    const cQty = (() => { const i = ci(['입고수량', '수량', '입고 수량', '총수량', 'QTY']); if (i >= 0) return i; const rows = r.values.slice(1); for (let k = header.length - 2; k >= 2; k--) if (rows.every((x) => !norm(x[k]) || toNum(x[k]))) return k; return -1; })();
+    const split = header.indexOf('수량(나눔)') >= 0 && r.values.slice(1).some((x) => norm(x[header.indexOf('수량(나눔)')]));
+    const cQty = (() => { if (split) return header.indexOf('수량(나눔)'); const i = ci(['입고수량', '수량', '입고 수량', '총수량', 'QTY']); if (i >= 0) return i; const rows = r.values.slice(1); for (let k = header.length - 2; k >= 2; k--) if (rows.every((x) => !norm(x[k]) || toNum(x[k]))) return k; return -1; })();
     S.up = { file: `${r.title} · 입고 탭 ${r.tabs.length}개`, source: `중국 발주서 › ${r.tabs.slice(-3).join(', ')}${r.tabs.length > 3 ? ' …' : ''}`, header, rows: r.values.slice(1),
-      cName, cOpt: ci(['옵션', '사이즈', '색상', '규격']), cQty, cPrice: -1, cDate: 0, cStatus: -1, cClaim: -1, cNo: header.length - 1, cAttr: -1, cLoc: -1, cMall: -1,
+      cName, cOpt: split ? header.indexOf('옵션(수량 칸)') : ci(['옵션', '사이즈', '색상', '규격']), cQty, cPrice: -1, cDate: 0, cStatus: -1, cClaim: -1, cNo: header.length - 1, cAttr: -1, cLoc: -1, cMall: -1,
       po: true, day: from, day2: today(), noCancel: false, splitN: false, mode: 'in', cur: buyCur(), fx: S.fx || '', date: today(), loc: 'hq', pick: {}, mult: {}, remember: true, dupOk: true };
     renderUpload();
     toast(`입고 탭 ${r.tabs.length}개를 읽었습니다 (${fmt(r.values.length - 1)}줄)`);
