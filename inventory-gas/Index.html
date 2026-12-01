@@ -2354,7 +2354,7 @@ function upRows() {
   const u = S.up, out = [], st = { total: u.rows.length, otherDay: 0, cancel: 0, done: 0, noDate: 0 };
   const filt = u.mode === 'out';
   for (const r of u.rows) {
-    if (u.cName < 0 || !norm(r[u.cName])) continue;
+    if (u.cName < 0 || !norm(r[u.cName])) { if (u.po) st.noName = (st.noName || 0) + 1; continue; }
     let rowDay = '';
     if (filt && u.cDate >= 0) { const d = dayOf(r[u.cDate]); if (!d) { st.noDate++; continue; } const to = u.day2 || u.day; if (d < u.day || d > to) { st.otherDay++; continue; } rowDay = d; }
     if (filt && u.noCancel && /취소|반품|교환|환불/.test(`${u.cStatus >= 0 ? r[u.cStatus] : ''} ${u.cClaim >= 0 ? r[u.cClaim] : ''}`)) { st.cancel++; continue; }
@@ -2364,7 +2364,7 @@ function upRows() {
     }
     const no = u.cNo >= 0 ? norm(r[u.cNo]) : '';
     if ((filt || u.po) && no && S.orderDone.has(no)) { st.done++; continue; }
-    if (u.po) { rowDay = dayOf(r[u.cDate]) || ''; if (!(toNum(r[u.cQty]) > 0)) continue; }
+    if (u.po) { rowDay = dayOf(r[u.cDate]) || ''; if (!(toNum(r[u.cQty]) > 0)) { st.noQty = (st.noQty || 0) + 1; continue; } }
     // 위치 칸이 있으면 그 줄은 그 창고에서 (예: 쿠팡 그로스 = 쿠팡 휴책/유큐어), 없으면 N배송 → 파스토 · 나머지 → 고른 창고
     const lt = u.cLoc >= 0 ? norm(r[u.cLoc]) : '';
     out.push({ r, no, day: rowDay, site: u.cMall >= 0 ? norm(r[u.cMall]) : '', loc: lt ? locOf(lt, u.loc) : filt && u.splitN && u.cAttr >= 0 && isNdelivery(r[u.cAttr]) ? 'fassto' : u.loc });
@@ -2463,7 +2463,7 @@ function updateUpload() {
     const fa = m.groups.reduce((x, e) => x + ((e.locQty || {}).fassto || 0), 0);
     const siteQ = {}; m.groups.forEach((e) => Object.entries(e.sites || {}).forEach(([k, v]) => { siteQ[k] = (siteQ[k] || 0) + v; }));
     const siteTxt = Object.keys(siteQ).length ? `<br><span class="small">판매처: ${Object.entries(siteQ).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<b>${esc(k)}</b> ${fmt(v)}`).join(' · ')} (주문 수량)</span>` : '';
-    sb.innerHTML = u.po ? `<b>${esc(u.source || '중국 발주서')}</b> · 입고 줄 ${fmt(st.total)}개 중 <b>새로 넣을 ${fmt(used)}줄</b>` + (st.done ? ` · <b>이미 넣은 ${fmt(st.done)}줄 제외</b>` : '') + ' · 입고일 = 탭 이름의 날짜'
+    sb.innerHTML = u.po ? `<b>${esc(u.source || '중국 발주서')}</b> · 입고 줄 ${fmt(st.total)}개 중 <b>새로 넣을 ${fmt(used - (st.noName || 0) - (st.noQty || 0))}줄</b>` + (st.done ? ` · <b>이미 넣은 ${fmt(st.done)}줄 제외</b>` : '') + (st.noName ? ` · <b style="color:var(--bad)">상품명 칸이 빈 ${fmt(st.noName)}줄</b>` : '') + (st.noQty ? ` · <b style="color:var(--bad)">수량이 없거나 0인 ${fmt(st.noQty)}줄</b>` : '') + ' · 입고일 = 탭 이름의 날짜' + (st.noName || st.noQty ? '<br><span class="small">아래 <b>읽어 온 내용</b>을 보고 상품명 열·수량 열을 맞게 골라 주세요.</span>' : '')
       : u.cDate >= 0
       ? `${u.source ? `<b>${esc(u.source)}</b> · ` : ''}주문 ${fmt(st.total)}줄 중 ` + (used ? `<b>${rangeLabel(u)} ${/주문|결제/.test(u.header[u.cDate] || '') ? '주문' : '발송'} ${fmt(used)}줄</b>만 뺍니다 (날짜별로 기록)` : `<b>${rangeLabel(u)}에 새로 뺄 주문이 없습니다</b>`) + (st.otherDay ? ` · 다른 날 ${fmt(st.otherDay)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '') + (st.done ? ` · <b>이미 뺀 주문 ${fmt(st.done)}줄 제외</b>` : '') + (st.noDate ? ` · 발송일 없음(미발송) ${fmt(st.noDate)}줄 제외` : '') + (st.notShip ? ` · 아직 출고완료 아닌 ${fmt(st.notShip)}줄 제외` : '') + (st.otherMall ? ` · 네이버·쿠팡 ${fmt(st.otherMall)}줄 제외 (따로 빠짐)` : '') + (fa ? ` · N배송 ${fmt(fa)}개는 파스토에서` : '') + siteTxt
       : `발송일 열을 찾지 못해 <b>모든 줄</b>을 뺍니다` + (st.done ? ` · 이미 뺀 주문 ${fmt(st.done)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '');
@@ -2503,6 +2503,7 @@ function renderUpload() {
     ${u.mode === 'out' || u.po ? `<div class="banner info" id="up-stats" style="margin:0"></div>` : ''}
     <p class="small muted" style="margin:0"><b>${esc(u.file)}</b> · 주문 ${fmt(u.rows.length)}줄 → 상품·옵션 ${fmt(groups.length)}종류. <span id="up-unres"></span>
       <b>배수</b> = 주문 1개당 실제로 나가는 SKU 개수 (예: "2개 세트" 옵션이면 2).</p>
+    ${u.po ? `<details class="small"${groups.length ? '' : ' open'}><summary><b>읽어 온 내용</b> (입고 탭 그대로, 처음 20줄)</summary><div class="tablebox" style="max-height:260px;margin-top:6px"><table><thead><tr>${u.header.slice(0, -1).map((h, i) => `<th${i === u.cName ? ' style="color:var(--accent)"' : i === u.cQty ? ' style="color:var(--ok)"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${u.rows.slice(0, 20).map((r) => `<tr>${r.slice(0, -1).map((c) => `<td>${esc(String(c).slice(0, 60))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : ''}
     <div class="tablebox"><table><thead><tr><th>엑셀의 상품명 · 옵션</th><th class="n">${u.mode === 'in' ? '입고 수량' : '주문 수량'}</th><th>SKU</th><th class="n">배수</th><th class="n">${u.mode === 'in' ? '재고에 더함' : '재고에서 뺌'}</th></tr></thead><tbody>
       ${groups.map((e) => { const r = upResolve(e); return `<tr>
         <td class="wrapcell">${esc(e.name)}${e.opt ? `<br><span class="muted small">${esc(e.opt)}</span>` : ''}${Object.keys(e.sites || {}).length ? `<br><span class="small" style="color:var(--accent)">${Object.entries(e.sites).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${fmt(v)}`).join(' · ')}</span>` : ''}</td>
@@ -3196,7 +3197,7 @@ async function loadPoSheet() {
     if (S.canWrite && url !== (S.conf || {}).poSheet) api('saveConf', { poSheet: url }).then(applyData).catch(() => {});   // 날짜는 저장 안 함 (미리보기로 예전 탭을 봐도 자동 입고 시작일은 그대로)
     if (r.values.length < 2) { S.up = null; renderUpload(); $('up-body').innerHTML = `<div class="banner info">${r.tabs.length ? '입고 탭에 내용이 없습니다.' : `<b>${md(from)} 이후에 생긴 '날짜 입고' 탭이 아직 없습니다.</b> 새 입고 탭이 생기면 자동 입고가 넣어 줍니다.`}<br>미리 상품을 연결해 두려면 <b>이 날짜부터</b>를 예전 날짜(예: 11/24)로 바꿔 [입고 탭 가져오기] → SKU 고르기 → <b>[연결만 기억 (입고 안 함)]</b>을 누르세요. 재고는 바뀌지 않습니다.</div>`; return; }
     const header = r.values[0].map((x, i) => norm(x) || `열 ${i + 1}`), ci = (l) => guessCol(header, l);
-    const cName = (() => { const i = ci(['품목명', '제품명', '품명', '상품명', '모델명', '품목', '제품', '모델']); return i >= 0 ? i : 2; })();
+    const cName = (() => { const i = ci(['품목명', '제품명', '품명', '상품명', '모델명', '품목', '제품', '모델', '내용', 'DESCRIPTIONS', 'DESCRIPTION']); return i >= 0 ? i : 2; })();
     const cQty = (() => { const i = ci(['입고수량', '수량', '입고 수량', '총수량', 'QTY']); if (i >= 0) return i; const rows = r.values.slice(1); for (let k = header.length - 2; k >= 2; k--) if (rows.every((x) => !norm(x[k]) || toNum(x[k]))) return k; return -1; })();
     S.up = { file: `${r.title} · 입고 탭 ${r.tabs.length}개`, source: `중국 발주서 › ${r.tabs.slice(-3).join(', ')}${r.tabs.length > 3 ? ' …' : ''}`, header, rows: r.values.slice(1),
       cName, cOpt: ci(['옵션', '사이즈', '색상', '규격']), cQty, cPrice: -1, cDate: 0, cStatus: -1, cClaim: -1, cNo: header.length - 1, cAttr: -1, cLoc: -1, cMall: -1,
