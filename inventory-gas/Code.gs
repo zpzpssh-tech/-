@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-01.09';
+const APP_VERSION = '2026-12-01.10';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -983,18 +983,90 @@ function autoNaverTrigger() {
     try { autoNaverShip_({}); if (!nvApi) saveConf({ naverAutoRan: today }); }
     catch (e) { try { saveConf({ naverAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
   }
+  // 중국 발주서 입고: 켜져 있으면 매번 (새 입고 줄만)
+  if (c.poAuto === 'on') { try { autoPoInbound_(); } catch (e) { try { saveConf({ poAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } } }
   // 쿠팡: 켜져 있고 정한 시각이 지났고 오늘 아직 안 했으면
   if (c.coupangAuto === 'on' && hour >= (Number(c.coupangAutoHour) || 11) && c.coupangAutoRan !== today) {
     try { autoNaverShip_({ kind: 'coupang' }); saveConf({ coupangAutoRan: today }); }
     catch (e) { try { saveConf({ coupangAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
   }
 }
+/* ---------- 중국 발주서 시트 '입고' 탭 → 본사창고 입고 ----------
+ * 탭 이름이 'YYYY-MM-DD 입고'인 탭만 읽음 (그 날짜 = 입고일). 시작일(기본: 11/27 실사 다음 날)보다 앞 탭은 안 읽음.
+ * 줄마다 열쇠 'PO-탭이름-줄번호' → 처리주문 탭에 표시해서 같은 줄은 두 번 안 들어감 (기록을 지우면 표시도 풀림) */
+const PO_TAB_RE = /^\s*(\d{4})[-.\/]\s*(\d{1,2})[-.\/]\s*(\d{1,2})\s*입고/;
+function readPoSheet(url, from) {
+  const id = (String(url || '').match(/[-\w]{25,}/) || [])[0];
+  if (!id) throw new Error('중국 발주서 시트 주소를 확인해 주세요.');
+  let ss; try { ss = SpreadsheetApp.openById(id); } catch (e) { throw new Error('중국 발주서 시트를 열 수 없습니다. 주소와 공유 권한을 확인해 주세요.'); }
+  const tabs = ss.getSheets().map((sh) => { const m = sh.getName().match(PO_TAB_RE); return m ? { sh, name: sh.getName(), date: `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` } : null; })
+    .filter((t) => t && (!from || t.date >= from)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  let head = null; const rows = [];
+  tabs.forEach((t) => {
+    const v = t.sh.getDataRange().getDisplayValues();
+    let hi = v.findIndex((r) => r.some((c) => /제품|품명|품목|모델|상품|수량/.test(String(c))));   // 제목 줄 (없으면 첫 줄부터 내용)
+    const own = hi >= 0 ? v[hi].map((c, i) => NORM_(c) || `열 ${i + 1}`) : null;
+    if (!head && own) head = own;
+    for (let i = hi + 1; i < v.length; i++) { const r = v[i]; if (!r.some((c) => NORM_(c))) continue; rows.push([t.date, t.name, ...r.map(NORM_), 'PO-' + t.name.replace(/\s+/g, '') + '-' + (i + 1)]); }
+  });
+  const w = Math.max(head ? head.length : 0, ...rows.map((r) => r.length - 3), 1);
+  const h = Array.from({ length: w }, (_, i) => (head && head[i]) || `열 ${i + 1}`);
+  const fix = (r) => { const mid = r.slice(2, -1); while (mid.length < w) mid.push(''); return [r[0], r[1], ...mid.slice(0, w), r[r.length - 1]]; };
+  return { title: ss.getName(), tabs: tabs.map((t) => t.name), values: [['입고일', '입고 탭', ...h, '입고 열쇠'], ...rows.map(fix)] };
+}
+/** 자동 입고: 화면에서 한 번 연결해 둔 것(연결표·매칭 규칙)으로 새 입고 줄을 본사창고에 넣음. 모르는 상품은 넣지 않고 '연결 필요'로 남김 */
+function autoPoInbound_() {
+  const c = confMap_();
+  if (!c.poSheet) throw new Error('중국 발주서 시트 주소가 저장되어 있지 않습니다.');
+  let cols = {}; try { cols = JSON.parse(c.poCols || '{}'); } catch (e) { cols = {}; }
+  const t = readPoSheet(c.poSheet, c.poFrom || ''), v = t.values, head = v[0] || [];
+  const ci = (name) => (name ? head.indexOf(name) : -1), cName = ci(cols.name), cOpt = ci(cols.opt), cQty = ci(cols.qty), cNo = head.length - 1;
+  if (cName < 0 || cQty < 0) throw new Error('입고 탭의 상품명·수량 열을 모릅니다. 화면에서 [입고 탭 가져오기]로 한 번 넣어 주세요.');
+  const liveB = new Set(rows_(TABS.MOVE).map((r) => str_(r[7])).filter(Boolean));
+  const done = new Set(rows_(TABS.ORDER).filter((r) => !str_(r[4]) || liveB.has(str_(r[4]))).map((r) => str_(r[0])));
+  const skus = new Set(rows_(TABS.SKU).map((r) => str_(r[0]).toUpperCase()).filter(Boolean));
+  const maps = new Map(rows_(TABS.MAP).filter((r) => str_(r[0])).map((r) => [str_(r[0]), { sku: str_(r[2]), mult: num_(r[3]) || 1 }]));
+  const rules = rows_(TABS.RULE).filter((r) => str_(r[0]) && str_(r[3])).map((r) => ({ name: str_(r[1]).toLowerCase(), opt: str_(r[2]).toLowerCase(), sku: str_(r[3]).toUpperCase(), mult: num_(r[4]) || 1, fix: /배수고정/.test(str_(r[5])) }));
+  const words = (x) => x.split(' ').filter(Boolean).map((w) => w.replace(/_/g, ' '));
+  const skuOk = (x) => x === '__skip' || String(x).split('+').every((k) => skus.has(k.trim()));
+  const agg = new Map(), marks = [], pending = [];
+  for (let i = 1; i < v.length; i++) {
+    const r = v[i], key = str_(r[cNo]), day = str_(r[0]);
+    if (!key || done.has(key)) continue;
+    const name = NORM_(r[cName]), op = cOpt >= 0 ? NORM_(r[cOpt]) : '', qty = num_(r[cQty]);
+    if (!name || !(qty > 0)) continue;
+    let hit = maps.get(HASH_(op ? `${name} ¦ ${op}` : name));
+    if (!hit) { const tk = (`${name} ${op}`.toUpperCase().match(/[A-Z0-9][A-Z0-9_\-.]*/g) || []).find((x) => skus.has(x)); if (tk) hit = { sku: tk, mult: 1 }; }
+    if (!hit) { const n = name.toLowerCase(), o = op.toLowerCase(); const ru = rules.find((x) => skuOk(x.sku) && (x.name || x.opt) && words(x.name).every((w) => n.indexOf(w) >= 0) && words(x.opt).every((w) => o.indexOf(w) >= 0)); if (ru) hit = { sku: ru.sku, mult: ru.mult || 1 }; }
+    if (!hit || !hit.sku || !skuOk(hit.sku)) { pending.push({ day, tab: str_(r[1]), name, opt: op, qty }); continue; }
+    marks.push({ no: key, day });
+    if (hit.sku === '__skip') continue;
+    hit.sku.split('+').forEach((k) => { const ak = k.trim() + '|' + day + '|' + str_(r[1]); agg.set(ak, (agg.get(ak) || 0) + qty * (hit.mult || 1)); });
+  }
+  const list = [];
+  if (agg.size) {
+    const pend = {}; rows_(TABS.MOVE).forEach((r) => { if (str_(r[3]) === LOC_LABEL.pending) { const k = str_(r[4]).toUpperCase(); pend[k] = (pend[k] || 0) + num_(r[5]); } });
+    agg.forEach((q, ak) => {
+      const [sku, day, tab] = ak.split('|');
+      list.push({ sku, loc: 'hq', qty: q, type: 'inbound', date: day, memo: `중국 발주서 입고 · ${tab}` });
+      const left = Math.max(0, pend[sku] || 0), cut = Math.min(q, left);
+      if (cut > 0) { list.push({ sku, loc: 'pending', qty: -cut, type: 'inbound', date: day, memo: `중국 발주서 · ${tab} (오는 중에서 뺌)` }); pend[sku] = left - cut; }
+    });
+  }
+  if (marks.length || list.length) withLock_(() => { const at = now_(), batch = Utilities.getUuid().slice(0, 13); list.forEach((m) => { m.batch = batch; }); if (marks.length) append_(TABS.ORDER, marks.map((m) => [m.no, m.day, t.title, at, batch])); if (list.length) append_(TABS.MOVE, moveRows_(list, '중국 발주서 자동 입고')); });
+  const res = { at: now_(), units: list.filter((m) => m.loc === 'hq').reduce((a, m) => a + m.qty, 0), rows: marks.length, pendingCount: pending.length, pending: pending.slice(0, 30) };
+  saveConf({ poAutoLog: JSON.stringify(res) });
+  return res;
+}
+function runAutoPo() { const res = autoPoInbound_(); const d = getData(); d.autoResult = res; return d; }
+function setAutoPo(on) { const ch = { poAuto: on ? 'on' : 'off' }; saveConf(ch); syncAutoTriggers_(ch); return getData(); }
 /** 자동 출고 예약 맞추기: 네이버·쿠팡 시각마다 autoNaverTrigger 하나씩 (같은 시각이면 하나) */
 function syncAutoTriggers_(changed) {   // changed = 방금 바꾼 설정 (같은 실행 안에서는 시트를 다시 읽으면 예전 값이 나올 수 있어 직접 넘김)
   ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'autoNaverTrigger').forEach((t) => ScriptApp.deleteTrigger(t));
   const c = Object.assign(confMap_(), changed || {}), hours = new Set();
   if (c.naverAuto === 'on') { if (c.naverSource === 'api') { ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyMinutes(10).create(); return; } hours.add(Number(c.naverAutoHour) || 9); }
   if (c.coupangAuto === 'on') hours.add(Number(c.coupangAutoHour) || 11);
+  if (c.poAuto === 'on') { ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyHours(1).create(); return; }   // 중국 입고는 1시간마다 확인 (네이버·쿠팡은 정한 시각이 지나면 그날 한 번)
   hours.forEach((h) => ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyDays(1).atHour(Math.max(0, Math.min(23, h))).create());
 }
 /** 화면: 지금 바로 자동 출고 실행 */

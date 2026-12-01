@@ -721,6 +721,16 @@ tbody tr:hover td { background: var(--sunken); }
         <div class="row" id="up-cpauto" style="align-items:center;border-top:1px dashed currentColor;padding-top:8px"></div>
         <span class="small">날짜 탭(예: 20261128)에서 <b>옵션별 판매량</b>을 읽습니다. <b>로켓그로스</b>는 그 계정의 쿠팡 창고(쿠팡 휴책·쿠팡 유큐어), <b>판매자배송</b>은 본사창고에서 뺍니다. 같은 날을 다시 읽어도 두 번 빠지지 않습니다.</span>
       </div>
+      <div class="banner info" id="up-pobox" style="display:grid;gap:8px" hidden>
+        <b>중국 발주서 시트에서 입고 가져오기</b>
+        <span class="small">이름이 <b>'2026-12-05 입고'</b>처럼 <b>날짜 + 입고</b>인 탭만 읽어서, 그 날짜로 <b>본사창고에 입고</b>합니다. 처음 한 번은 아래 표에서 상품(SKU)을 확인·연결하고 [재고에 입고하기]를 눌러 주세요. 그 뒤로는 <b>자동 입고</b>를 켜 두면 새 입고 탭이 생길 때 1시간 안에 알아서 들어갑니다. 이미 넣은 줄은 다시 안 들어갑니다.</span>
+        <div class="row">
+          <label class="f grow">발주서 시트 주소<input id="up-po-url" placeholder="https://docs.google.com/spreadsheets/d/..."></label>
+          <label class="f">이 날짜부터<input type="date" id="up-po-from"></label>
+          <button class="primary" id="up-po-go">입고 탭 가져오기</button>
+        </div>
+        <div class="row" id="up-poauto" style="align-items:center;border-top:1px dashed currentColor;padding-top:8px"></div>
+      </div>
       <div class="row"><label class="f grow">또는 엑셀 파일<input type="file" id="up-file" accept=".xlsx,.xls,.csv"></label></div>
       <div id="up-body"></div>
     </div>
@@ -2353,7 +2363,8 @@ function upRows() {
       if (u.cStatus >= 0 && !/출고\s*완료/.test(norm(r[u.cStatus]))) { st.notShip = (st.notShip || 0) + 1; continue; }
     }
     const no = u.cNo >= 0 ? norm(r[u.cNo]) : '';
-    if (filt && no && S.orderDone.has(no)) { st.done++; continue; }
+    if ((filt || u.po) && no && S.orderDone.has(no)) { st.done++; continue; }
+    if (u.po) { rowDay = dayOf(r[u.cDate]) || ''; if (!(toNum(r[u.cQty]) > 0)) continue; }
     // 위치 칸이 있으면 그 줄은 그 창고에서 (예: 쿠팡 그로스 = 쿠팡 휴책/유큐어), 없으면 N배송 → 파스토 · 나머지 → 고른 창고
     const lt = u.cLoc >= 0 ? norm(r[u.cLoc]) : '';
     out.push({ r, no, day: rowDay, site: u.cMall >= 0 ? norm(r[u.cMall]) : '', loc: lt ? locOf(lt, u.loc) : filt && u.splitN && u.cAttr >= 0 && isNdelivery(r[u.cAttr]) ? 'fassto' : u.loc });
@@ -2452,7 +2463,8 @@ function updateUpload() {
     const fa = m.groups.reduce((x, e) => x + ((e.locQty || {}).fassto || 0), 0);
     const siteQ = {}; m.groups.forEach((e) => Object.entries(e.sites || {}).forEach(([k, v]) => { siteQ[k] = (siteQ[k] || 0) + v; }));
     const siteTxt = Object.keys(siteQ).length ? `<br><span class="small">판매처: ${Object.entries(siteQ).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<b>${esc(k)}</b> ${fmt(v)}`).join(' · ')} (주문 수량)</span>` : '';
-    sb.innerHTML = u.cDate >= 0
+    sb.innerHTML = u.po ? `<b>${esc(u.source || '중국 발주서')}</b> · 입고 줄 ${fmt(st.total)}개 중 <b>새로 넣을 ${fmt(used)}줄</b>` + (st.done ? ` · <b>이미 넣은 ${fmt(st.done)}줄 제외</b>` : '') + ' · 입고일 = 탭 이름의 날짜'
+      : u.cDate >= 0
       ? `${u.source ? `<b>${esc(u.source)}</b> · ` : ''}주문 ${fmt(st.total)}줄 중 ` + (used ? `<b>${rangeLabel(u)} ${/주문|결제/.test(u.header[u.cDate] || '') ? '주문' : '발송'} ${fmt(used)}줄</b>만 뺍니다 (날짜별로 기록)` : `<b>${rangeLabel(u)}에 새로 뺄 주문이 없습니다</b>`) + (st.otherDay ? ` · 다른 날 ${fmt(st.otherDay)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '') + (st.done ? ` · <b>이미 뺀 주문 ${fmt(st.done)}줄 제외</b>` : '') + (st.noDate ? ` · 발송일 없음(미발송) ${fmt(st.noDate)}줄 제외` : '') + (st.notShip ? ` · 아직 출고완료 아닌 ${fmt(st.notShip)}줄 제외` : '') + (st.otherMall ? ` · 네이버·쿠팡 ${fmt(st.otherMall)}줄 제외 (따로 빠짐)` : '') + (fa ? ` · N배송 ${fmt(fa)}개는 파스토에서` : '') + siteTxt
       : `발송일 열을 찾지 못해 <b>모든 줄</b>을 뺍니다` + (st.done ? ` · 이미 뺀 주문 ${fmt(st.done)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '');
   }
@@ -2488,7 +2500,7 @@ function renderUpload() {
       <label class="f">${u.mode === 'in' ? '어느 창고로 들어왔나요?' : u.cAttr >= 0 && u.splitN ? '그 밖의 주문은 어디서?' : '어디서 나갔나요?'}<select id="up-loc"><option value="hq"${u.loc === 'hq' ? ' selected' : ''}>본사창고${u.mode === 'in' ? '' : ' (자사 발송)'}</option><option value="fassto"${u.loc === 'fassto' ? ' selected' : ''}>파스토${u.mode === 'in' ? ' (공장에서 바로)' : ' (N배송 주문)'}</option></select></label>
     </div>
     ${u.cName < 0 || u.cQty < 0 ? '<div class="banner">상품명 열과 수량 열을 골라 주세요.</div>' : ''}
-    ${u.mode === 'out' ? `<div class="banner info" id="up-stats" style="margin:0"></div>` : ''}
+    ${u.mode === 'out' || u.po ? `<div class="banner info" id="up-stats" style="margin:0"></div>` : ''}
     <p class="small muted" style="margin:0"><b>${esc(u.file)}</b> · 주문 ${fmt(u.rows.length)}줄 → 상품·옵션 ${fmt(groups.length)}종류. <span id="up-unres"></span>
       <b>배수</b> = 주문 1개당 실제로 나가는 SKU 개수 (예: "2개 세트" 옵션이면 2).</p>
     <div class="tablebox"><table><thead><tr><th>엑셀의 상품명 · 옵션</th><th class="n">${u.mode === 'in' ? '입고 수량' : '주문 수량'}</th><th>SKU</th><th class="n">배수</th><th class="n">${u.mode === 'in' ? '재고에 더함' : '재고에서 뺌'}</th></tr></thead><tbody>
@@ -2535,7 +2547,16 @@ async function applyUpload() {
   if (u.mode === 'in') {
     const lg = ledger(stockWin());
     list = [];
-    for (const [sku, p] of per) {
+    if (u.po) {
+      const pendLeft = {};
+      for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) {
+        if (q <= 0) continue; const dd = lk.split('|')[1] || date;
+        list.push({ sku, loc: u.loc || 'hq', qty: q, type: 'inbound', date: dd, memo: `중국 발주서 입고 (${p.rows}줄)` });
+        if (pendLeft[sku] === undefined) pendLeft[sku] = Math.max(0, (lg.get(sku) || {}).pending || 0);
+        const cut = Math.min(q, pendLeft[sku]); if (cut > 0) { list.push({ sku, loc: 'pending', qty: -cut, type: 'inbound', date: dd, memo: '중국 발주서 입고 (오는 중에서 뺌)' }); pendLeft[sku] -= cut; }
+      }
+    }
+    for (const [sku, p] of (u.po ? [] : per)) {
       if (p.qty <= 0) continue;
       const unit = p.pq ? p.amt / p.pq : 0, ufx = toNum(u.fx), usd = u.cur === 'USD' && unit ? Math.round(unit * 100) / 100 : '';
       if (usd && !ufx) { toast('단가가 달러면 환율(원/$)을 넣어 주세요'); $('up-apply').disabled = false; return; }
@@ -2553,8 +2574,9 @@ async function applyUpload() {
   const btn = $('up-apply'); btn.disabled = true;
   const units = list.filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(m.qty), 0);
   try {
-    const orderNos = u.mode === 'out' ? [...new Map(upRows().filter((x) => x.no).map((x) => [x.no, { no: x.no, day: x.day || date }])).values()] : [];
-    applyData(await api('applyUpload', list, newMaps, $('up-body').dataset.sig, u.file, u.mode === 'in' ? '엑셀 입고' : dayMode ? '주문서 출고 (' + (u.day2 && u.day2 !== u.day ? u.day + '~' + u.day2 : u.day) + ')' : '주문서 출고', orderNos, dayMode ? u.day : date));
+    if (u.po) api('saveConf', { poCols: JSON.stringify({ name: u.header[u.cName] || '', opt: u.cOpt >= 0 ? u.header[u.cOpt] : '', qty: u.header[u.cQty] || '' }) }).catch(() => {});   // 자동 입고가 같은 열을 쓰게
+    const orderNos = u.mode === 'out' || u.po ? [...new Map(upRows().filter((x) => x.no).map((x) => [x.no, { no: x.no, day: x.day || date }])).values()] : [];
+    applyData(await api('applyUpload', list, newMaps, $('up-body').dataset.sig, u.file, u.po ? '중국 발주서 입고' : u.mode === 'in' ? '엑셀 입고' : dayMode ? '주문서 출고 (' + (u.day2 && u.day2 !== u.day ? u.day + '~' + u.day2 : u.day) + ')' : '주문서 출고', orderNos, dayMode ? u.day : date));
     toast(`${fmt(units)}개 ${u.mode === 'in' ? '입고' : '출고'}했습니다`);
     const isCp = /쿠팡/.test(u.source || ''), L = isCp ? S.cpAutoLog : S.autoLog;
     if (u.mode === 'out' && u.source && L && L.pendingCount && !L.error) {
@@ -2967,6 +2989,9 @@ function applyData(d, fromCache) {
   S.fx = Number(S.conf.fx) || 0;
   if (typeof renderAutoBox === 'function') setTimeout(renderAutoBox, 0);
   if ($('up-sheet-url') && !$('up-sheet-url').value && S.conf.naverSheet) $('up-sheet-url').value = S.conf.naverSheet;
+  if ($('up-po-url') && !$('up-po-url').value && S.conf.poSheet) $('up-po-url').value = S.conf.poSheet;
+  if ($('up-po-from') && S.conf.poFrom && !S.poFromTouched) $('up-po-from').value = S.conf.poFrom;
+  if (typeof renderPoAuto === 'function') renderPoAuto();
   if ($('up-cp-hck')) { let a = []; try { a = JSON.parse(S.conf.coupangSheets || '[]'); } catch (e) { a = []; } for (const x of a) { const el = $('up-cp-' + ({ 휴책: 'hck', 유큐어: 'ycu', 올투게더나우: 'cpg' }[x.name] || '')); if (el && !el.value) el.value = x.url || ''; } }
   S.sups = [];
   for (const [k, v] of Object.entries(S.conf)) if (k.startsWith('sup:')) { try { S.sups.push({ ...JSON.parse(v), id: k.slice(4) }); } catch (e) { /* 깨진 값은 건너뜀 */ } }
@@ -3160,6 +3185,55 @@ async function loadCoupangSheet() {
   finally { b.disabled = false; b.textContent = '매출장에서 가져오기'; }
 }
 $('up-cp-go').addEventListener('click', loadCoupangSheet);
+/* ---------- 중국 발주서 '입고' 탭 ---------- */
+async function loadPoSheet() {
+  const url = norm($('up-po-url').value), from = $('up-po-from').value || '';
+  if (!url) { toast('중국 발주서 시트 주소를 넣어 주세요'); return; }
+  const b = $('up-po-go'); b.disabled = true; b.textContent = '가져오는 중…';
+  try {
+    const r = await apiRaw('readPoSheet', url, from);
+    if (S.canWrite && (url !== (S.conf || {}).poSheet || from !== (S.conf || {}).poFrom)) api('saveConf', { poSheet: url, poFrom: from }).then(applyData).catch(() => {});
+    if (r.values.length < 2) { toast(r.tabs.length ? '입고 탭에 내용이 없습니다' : `${md(from)} 이후의 '날짜 입고' 탭이 없습니다`); S.up = null; renderUpload(); return; }
+    const header = r.values[0].map((x, i) => norm(x) || `열 ${i + 1}`), ci = (l) => guessCol(header, l);
+    const cName = (() => { const i = ci(['품목명', '제품명', '품명', '상품명', '모델명', '품목', '제품', '모델']); return i >= 0 ? i : 2; })();
+    const cQty = (() => { const i = ci(['입고수량', '수량', '입고 수량', '총수량', 'QTY']); if (i >= 0) return i; const rows = r.values.slice(1); for (let k = header.length - 2; k >= 2; k--) if (rows.every((x) => !norm(x[k]) || toNum(x[k]))) return k; return -1; })();
+    S.up = { file: `${r.title} · 입고 탭 ${r.tabs.length}개`, source: `중국 발주서 › ${r.tabs.slice(-3).join(', ')}${r.tabs.length > 3 ? ' …' : ''}`, header, rows: r.values.slice(1),
+      cName, cOpt: ci(['옵션', '사이즈', '색상', '규격']), cQty, cPrice: -1, cDate: 0, cStatus: -1, cClaim: -1, cNo: header.length - 1, cAttr: -1, cLoc: -1, cMall: -1,
+      po: true, day: from, day2: today(), noCancel: false, splitN: false, mode: 'in', cur: buyCur(), fx: S.fx || '', date: today(), loc: 'hq', pick: {}, mult: {}, remember: true, dupOk: true };
+    renderUpload();
+    toast(`입고 탭 ${r.tabs.length}개를 읽었습니다 (${fmt(r.values.length - 1)}줄)`);
+  } catch (e) { writeFail(e); }
+  finally { b.disabled = false; b.textContent = '입고 탭 가져오기'; }
+}
+$('up-po-go').addEventListener('click', loadPoSheet);
+$('up-po-from').addEventListener('input', () => { S.poFromTouched = true; });
+$('up-pobox').addEventListener('change', (e) => {
+  if (e.target.id !== 'up-po-url' || !S.canWrite) return;
+  const url = norm(e.target.value); if (!url || url === (S.conf || {}).poSheet) return;
+  api('saveConf', { poSheet: url }).then(applyData).then(() => toast('중국 발주서 시트 주소를 저장했습니다')).catch(writeFail);
+});
+function renderPoAuto() {
+  const box = $('up-poauto'); if (!box) return;
+  const c = S.conf || {}, on = c.poAuto === 'on'; let L = null; try { L = c.poAutoLog ? JSON.parse(c.poAutoLog) : null; } catch (e) { L = null; }
+  const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 자동 실행 실패: ${esc(L.error)}</span>` : `마지막 확인 ${esc((L.at || '').slice(5, 16))} · 새 입고 <b>${fmt(L.units || 0)}개</b>${L.pendingCount ? ` · <b style="color:var(--warn)">연결 필요 ${L.pendingCount}줄</b> (위에서 [입고 탭 가져오기]로 연결)` : ''}`) : '아직 자동 실행 기록이 없습니다';
+  box.innerHTML = `<b>자동 입고</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? '켜짐 · 1시간마다' : '꺼짐'}</span>
+    <button class="sm ${on ? '' : 'primary'}" id="up-poauto-toggle">${on ? '자동 입고 끄기' : '자동 입고 켜기'}</button>
+    <button class="sm" id="up-poauto-run">지금 확인</button><span class="small grow">${last}</span>`;
+}
+$('up-pobox').addEventListener('click', async (e) => {
+  if (e.target.id === 'up-poauto-toggle') {
+    if (!guard()) return;
+    const c = S.conf || {}, on = c.poAuto !== 'on';
+    if (on && !c.poCols) { toast("먼저 [입고 탭 가져오기]로 한 번 넣어 주세요 (상품 연결을 배워야 해서)"); return; }
+    try { applyData(await api('setAutoPo', on)); renderPoAuto(); toast(on ? '1시간마다 새 입고 탭을 확인해서 자동으로 넣습니다' : '자동 입고를 껐습니다'); } catch (err) { writeFail(err); }
+  }
+  if (e.target.id === 'up-poauto-run') {
+    if (!guard()) return;
+    e.target.disabled = true; e.target.textContent = '확인 중…';
+    try { const d = await apiRaw('runAutoPo'); applyData(d); renderPoAuto(); const R = d.autoResult || {}; toast(`새 입고 ${fmt(R.units || 0)}개` + (R.pendingCount ? ` · 연결 필요 ${R.pendingCount}줄` : '')); }
+    catch (err) { writeFail(err); } finally { e.target.disabled = false; e.target.textContent = '지금 확인'; }
+  }
+});
 $('up-cpbox').addEventListener('click', async (e) => {
   const c = S.conf || {};
   if (e.target.id === 'up-cpauto-toggle') {
@@ -3324,6 +3398,11 @@ function setUpMode(mode) {
     ? '공장 입고 내역 엑셀(상품명 · 옵션 · <b>입고수량</b>)을 올리면 상품별로 합쳐서 <b>재고에 더합니다</b>. 공장에 주문해 둔 \'오는 중\' 수량은 자동으로 줄어듭니다.'
     : '네이버·쿠팡(판매자배송)·기타몰 <b>주문 엑셀</b>을 올리면 상품별 수량을 합쳐서 <b>재고에서 뺍니다</b>. 네이버 엑셀에 비밀번호가 걸려 있으면 엑셀에서 다른 이름으로 저장(비밀번호 없이)한 뒤 올려 주세요.';
   $('up-sheetbox').hidden = mode !== 'out';
+  if ($('up-cpbox')) $('up-cpbox').hidden = mode !== 'out';
+  $('up-pobox').hidden = mode !== 'in';
+  if (!$('up-po-url').value && S.conf && S.conf.poSheet) $('up-po-url').value = S.conf.poSheet;
+  if (!$('up-po-from').value) $('up-po-from').value = (S.conf && S.conf.poFrom) || '2026-11-28';
+  renderPoAuto();
   if (!$('up-sheet-url').value && S.conf && S.conf.naverSheet) $('up-sheet-url').value = S.conf.naverSheet;
   if (!$('up-sheet-day').value) $('up-sheet-day').value = daysAgo(1);
   if (!$('up-sheet-day2').value) $('up-sheet-day2').value = $('up-sheet-day').value;
