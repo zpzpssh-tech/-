@@ -1428,8 +1428,9 @@ function stockRows(statusFilter, partFilter, q) {
     if (q && !(`${code} ${s.name} ${s.option || ''}`.toLowerCase().includes(q))) continue;
     rows.push({ code, s, r });
   }
-  const order = { bad: 0, warn: 1, ok: 2, none: 3, nostock: 4 }, dn = (d) => (d === Infinity ? 1e12 : d);
-  return rows.sort((a, b) => order[a.r.status] - order[b.r.status] || dn(a.r.days) - dn(b.r.days) || a.code.localeCompare(b.code));
+  // 판매 많은 순 (고른 기간의 판매 수량). 판매가 같으면 급한 것(주문할 때) 먼저, 그다음 코드 순
+  const order = { bad: 0, warn: 1, ok: 2, none: 3, nostock: 4 };
+  return rows.sort((a, b) => (b.r.sold || 0) - (a.r.sold || 0) || order[a.r.status] - order[b.r.status] || a.code.localeCompare(b.code));
 }
 function statusCounts() {
   const c = { bad: 0, warn: 0, ok: 0, neg: 0, all: 0, nostock: 0 };
@@ -1734,7 +1735,8 @@ function renderHome() {
     ${bar('입고', sum.in, 'in')}${bar('출고 전체', sum.out)}${bar('└ 로켓', sum.rocket)}${bar('파스토 이동', sum.mv, 'mv')}${bar('반품 입고', sum.ret, 'in')}${bar('불량·부족', sum.loss, 'loss')}</div>`, { more: 'history' });
 
   // 4) 주문 필요 상품
-  const need = stockRows('', '', '').filter((x) => x.r.status === 'bad' || x.r.status === 'warn').slice(0, 8);
+  const dn = (d) => (d === Infinity ? 1e12 : d);   // 홈 '주문할 것'은 급한 순 (부족 → 곧 부족, 남은 날 적은 것부터)
+  const need = stockRows('', '', '').filter((x) => x.r.status === 'bad' || x.r.status === 'warn').sort((a, b) => (a.r.status === 'bad' ? 0 : 1) - (b.r.status === 'bad' ? 0 : 1) || dn(a.r.days) - dn(b.r.days)).slice(0, 8);
   const wNeed = widget('주문 필요 상품', '보유 + 오는 중 수량이 주문 시점 아래로 내려간 상품', need.length
     ? `<table class="mini"><thead><tr><th>상품</th><th class="n">보유</th><th class="n">버틸 날</th><th class="n">추천</th></tr></thead><tbody>${need.map(({ code, s: sk, r }) => `<tr data-sku="${esc(code)}"><td><span class="pill ${STATUS[r.status][0]}" style="margin-right:4px">${r.status === 'bad' ? '지금' : '곧'}</span>${esc(sk.name)} <span class="muted">${esc(sk.option || '')}</span></td><td class="n">${fmt(r.have)}</td><td class="n">${r.days === Infinity ? '—' : fmt(r.days) + '일'}</td><td class="n"><b>${fmt(r.suggest)}</b></td></tr>`).join('')}</tbody></table>`
     : '<div class="empty">주문이 필요한 상품이 없어요.</div>', { flush: !!need.length, more: 'stock' });
@@ -1972,7 +1974,11 @@ function renderPicker() {
   $('pk-parts').innerHTML = ['', ...cats].map((c) => `<button type="button" class="chip" data-pkpart="${esc(c)}" aria-pressed="${c === S.pkPart}">${c ? esc(c) : '전체'}</button>`).join('');
   const q = norm($('pk-q').value).toLowerCase(), lg = ledger(stockWin());
   const match = (p) => !q || `${p.name} ${p.part} ${p.codes.join(' ')} ${p.codes.map((c) => S.skus.get(c).option || '').join(' ')}`.toLowerCase().includes(q);
-  const shown = cats.filter((c) => !S.pkPart || c === S.pkPart).map((c) => [c, [...pm.values()].filter((p) => p.part === c && match(p)).sort((a, b) => a.name.localeCompare(b.name, 'ko'))]).filter(([, ps]) => ps.length);
+  // 판매 많은 순: 상품(옵션 합계)·부위 모두 고른 기간의 판매 수량이 많은 것부터
+  const soldOf = (p) => p.codes.reduce((a, c) => a + (((lg.get(c) || {}).sold) || 0), 0);
+  const catSold = (c) => [...pm.values()].filter((p) => p.part === c).reduce((a, p) => a + soldOf(p), 0);
+  const shown = cats.filter((c) => !S.pkPart || c === S.pkPart).sort((a, b) => catSold(b) - catSold(a) || a.localeCompare(b, 'ko'))
+    .map((c) => [c, [...pm.values()].filter((p) => p.part === c && match(p)).sort((a, b) => soldOf(b) - soldOf(a) || a.name.localeCompare(b.name, 'ko'))]).filter(([, ps]) => ps.length);
   list.innerHTML = shown.length ? shown.map(([c, ps]) => `<div class="pcat"><h3>${esc(c)} <span>${ps.length}개 상품</span></h3><div class="pgrid">${ps.map((p) => productCard(p, lg)).join('')}</div></div>`).join('')
     : '<div class="empty">찾는 상품이 없어요.</div>';
 }
