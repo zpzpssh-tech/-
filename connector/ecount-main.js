@@ -3,7 +3,8 @@
 //          → 재고관리 프로그램(구글)이 그 파일을 읽음. 키는 이 PC에만 있고 파일에는 들어가지 않음.
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), readline = require('readline');
-const VER = '2026-12-01.2';
+const VER = '2026-12-01.3';
+const STOCK_NAME = 'atgn_ecount_stock.json';   // 창고별 재고 기록 (최근 96번)
 const OUT_NAME = 'atgn_ecount.json';
 
 const ymd = (d) => { const z = new Date(d.getTime() + 9 * 3600000); return z.toISOString().slice(0, 10).replace(/-/g, ''); };   // 한국 날짜
@@ -28,7 +29,8 @@ async function post(url, body) {
   const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch (e) { json = null; }
   return { code: r.status, json, text: json ? '' : text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200) };
 }
-const errOf = (j) => { if (!j) return ''; const e = j.Error || (j.Errors && j.Errors[0]); return e ? String(e.Message || e.MESSAGE || JSON.stringify(e)).slice(0, 300) : ''; };
+const hideSess = (t) => String(t || '').replace(/SESSION_ID=[^'"\s&]+/g, 'SESSION_ID=…');
+const errOf = (j) => { if (!j) return ''; const e = j.Error || (j.Errors && j.Errors[0]); return e ? hideSess(String(e.Message || e.MESSAGE || JSON.stringify(e)).slice(0, 300)) : ''; };
 
 async function login(c) {
   const pre = c.test ? 'sboapi' : 'oapi';
@@ -57,13 +59,21 @@ function probes() {
     ['품목 목록', 'InventoryBasic/GetBasicProductsList', {}],
     ['재고현황', 'InventoryBalance/GetListInventoryBalanceStatus', { BASE_DATE: day }],
     ['창고별 재고현황', 'InventoryBalance/GetListInventoryBalanceStatusByLocation', { BASE_DATE: day }],
-    ['발주서 목록', 'Purchases/GetPurchasesOrderList', { FROM_DATE: from, TO_DATE: day }],
-    ['판매 목록(추측1)', 'Sale/GetListSale', { FROM_DATE: from, TO_DATE: day }],
-    ['판매 목록(추측2)', 'Sale/GetSaleList', { FROM_DATE: from, TO_DATE: day }],
-    ['쇼핑몰 주문(추측)', 'OpenMarket/GetListOpenMarketOrder', { FROM_DATE: from, TO_DATE: day }],
-  ];
+  ];   // 판매·쇼핑몰 주문 조회 API는 이카운트에 없음 (12/1 확인) → 창고별 재고 변화로 출고를 잡음
 }
 
+/** 창고별 재고를 기록 (재고가 줄어든 만큼 = 이카운트에서 나간 것 → 재고관리 프로그램이 차감에 씀). 품목 이름표도 같이 */
+function saveStock(c, rows, prods, at) {
+  if (!c.outDir || !Array.isArray(rows)) return '';
+  const file = path.join(c.outDir, STOCK_NAME);
+  let old = {}; try { old = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { old = {}; }
+  const wh = Object.assign({}, old.wh || {}), names = Object.assign({}, old.names || {});
+  const snap = { at, rows: rows.map((r) => { wh[r.WH_CD] = r.WH_DES || wh[r.WH_CD] || ''; names[r.PROD_CD] = [r.PROD_DES || '', r.PROD_SIZE_DES || ''].filter(Boolean).join(' ') || names[r.PROD_CD] || ''; return [String(r.WH_CD), String(r.PROD_CD), Number(r.BAL_QTY) || 0]; }) };
+  (prods || []).forEach((p) => { if (p.PROD_CD && !names[p.PROD_CD]) names[p.PROD_CD] = [p.PROD_DES || '', p.SIZE_DES || ''].filter(Boolean).join(' '); });
+  const snaps = (old.snaps || []).concat([snap]).slice(-96);
+  fs.writeFileSync(file, JSON.stringify({ ver: VER, at, wh, names, snaps }), 'utf8');
+  return file;
+}
 async function job(dir, c, quiet) {
   const ip = await publicIp();
   const out = { ver: VER, at: nowKst(), pc: os.hostname(), ip, test: !!c.test, com: c.com, user: c.user, ok: false, error: '', probe: [] };
@@ -76,15 +86,18 @@ async function job(dir, c, quiet) {
       try { fs.writeFileSync(confPath(dir), JSON.stringify(c, null, 1), 'utf8'); } catch (e2) { /* 무시 */ }
     }
     out.zone = s.zone; out.ok = true;
+    const got = {};
     for (const [label, p, body] of probes()) {
       await sleep(1200);
       let row = { label, path: p };
       try {
         const r = await call(s, p, body), a = listOf(r.json);
+        got[p] = a;
         row = Object.assign(row, { http: r.code, status: r.json ? String(r.json.Status || '') : '', error: errOf(r.json) || (r.json ? '' : r.text), count: a ? a.length : null, fields: a && a[0] ? Object.keys(a[0]).slice(0, 40) : [] });
-      } catch (e) { row.error = String(e.message || e); }
+      } catch (e) { row.error = hideSess(e.message || e); }
       out.probe.push(row);
     }
+    out.stockFile = saveStock(c, got['InventoryBalance/GetListInventoryBalanceStatusByLocation'], got['InventoryBasic/GetBasicProductsList'], out.at);
   } catch (e) { out.error = String(e.message || e); }
   const file = c.outDir ? path.join(c.outDir, OUT_NAME) : '';
   if (file) { try { fs.mkdirSync(c.outDir, { recursive: true }); fs.writeFileSync(file, JSON.stringify(out, null, 1), 'utf8'); } catch (e) { out.error += ' · 드라이브 폴더에 저장 실패: ' + e.message; } }
