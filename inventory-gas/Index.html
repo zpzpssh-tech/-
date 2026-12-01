@@ -721,23 +721,6 @@ tbody tr:hover td { background: var(--sunken); }
         <div class="row" id="up-cpauto" style="align-items:center;border-top:1px dashed currentColor;padding-top:8px"></div>
         <span class="small">날짜 탭(예: 20261128)에서 <b>옵션별 판매량</b>을 읽습니다. <b>로켓그로스</b>는 그 계정의 쿠팡 창고(쿠팡 휴책·쿠팡 유큐어), <b>판매자배송</b>은 본사창고에서 뺍니다. 같은 날을 다시 읽어도 두 번 빠지지 않습니다.</span>
       </div>
-      <div class="banner info" id="up-ecbox" style="display:grid;gap:8px">
-        <b>이카운트 ERP 자동 연동 <span class="pill mute" id="ec-state">확인 중…</span></b>
-        <span class="small">이카운트는 <b>등록한 IP에서만</b> 접속을 허용해서, <b>사무실 PC 연결 프로그램</b>이 1시간마다 이카운트에 접속하고 결과를 구글 드라이브 <b>ATGN 폴더</b>에 남기면 이 프로그램이 읽습니다. 키는 그 PC에만 저장됩니다. 그 전까지는 엑셀(주문관리진행단계)을 아래에 올리면 자동으로 빠집니다.</span>
-        <div class="row" style="align-items:center"><b class="small">사무실 PC 연결 프로그램</b><button class="sm" id="ec-drop">결과 새로 보기</button><span class="small grow" id="ec-dropstate"></span></div>
-        <div id="ec-dropout"></div>
-        <details class="small"><summary>구글에서 바로 연결해 보기 (IP 제한 때문에 보통 안 됨)</summary>
-        <div class="row">
-          <label class="f">회사코드<input id="ec-com" style="width:110px" autocomplete="off"></label>
-          <label class="f">사용자 ID<input id="ec-user" style="width:130px" autocomplete="off"></label>
-          <label class="f grow">API 인증키<input id="ec-key" type="password" autocomplete="new-password" placeholder="새로 넣을 때만 (비워 두면 저장된 키 그대로)"></label>
-          <label class="f"><span><input type="checkbox" id="ec-test"> 테스트 키</span></label>
-          <button id="ec-save">저장</button>
-          <button class="primary" id="ec-try">연결 테스트</button>
-        </div>
-        <details class="small"><summary>API 경로 직접 넣어 보기 (이카운트 API 목록에 판매·주문 조회가 있으면)</summary><div class="row" style="margin-top:6px"><label class="f grow">경로 (예: Sale/GetListSale)<input id="ec-extra" autocomplete="off"></label></div></details>
-        <div id="ec-out"></div></details>
-      </div>
       <div class="row"><label class="f grow">또는 엑셀 파일<input type="file" id="up-file" accept=".xlsx,.xls,.csv"></label></div>
       <div id="up-body"></div>
     </div>
@@ -2942,7 +2925,6 @@ function refresh() {
     if (v === 'items') renderItems();
     if (v === 'quote') renderQuoteSide();
     if (v === 'landed') { if (!$('ld-fx').value && S.fx) $('ld-fx').value = S.fx; if (S.ld && !$('ld-body').contains(document.activeElement)) renderLanded(); }
-    if (v === 'upload') ecLoadState();
     if (v === 'excel') { renderExcel(); if (S.imp && !$('im-body').contains(document.activeElement)) renderImport(); }
   }
 }
@@ -3175,47 +3157,6 @@ $('up-cpbox').addEventListener('click', async (e) => {
     try { const d = await api('runAutoCoupang', '', ''); applyData(d); const R = d.autoResult || {}; toast(R.note || `${md(R.from)}${R.to !== R.from ? '~' + md(R.to) : ''} 쿠팡 판매 ${fmt(R.units || 0)}개 출고` + (R.pendingCount ? ` · 연결 필요 ${R.pendingCount}건` : '')); }
     catch (err) { writeFail(err); } finally { e.target.disabled = false; e.target.textContent = '지금 실행'; }
   }
-});
-/* ---------- 이카운트 연결 ---------- */
-function ecProbeTable(list) {
-  return `<div class="tablebox fit"><table><thead><tr><th>가져오기</th><th>결과</th><th>칸 이름 (값은 안 보임)</th></tr></thead><tbody>` +
-    (list || []).map((x) => `<tr><td>${esc(x.label)}<div class="muted small">${esc(x.path)}</div></td><td>${x.error ? `<span style="color:var(--bad)">안 됨</span><div class="small muted">${esc(x.error)}</div>` : `<span style="color:var(--ok)">됨</span> · ${x.count == null ? '-' : fmt(x.count) + '건'}`}</td><td class="small muted">${esc((x.fields || []).join(', '))}</td></tr>`).join('') + '</tbody></table></div>';
-}
-async function ecLoadDrop() {
-  const st = $('ec-dropstate'), out = $('ec-dropout'); st.textContent = '확인 중…';
-  try {
-    const d = await apiRaw('ecountDrop');
-    if (!d) { st.innerHTML = '아직 결과가 없어요. 사무실 PC에 <b>이카운트 연결 프로그램</b>을 설치해 주세요.'; out.innerHTML = ''; return; }
-    if (d.error && !d.at) { st.textContent = d.error; return; }
-    st.innerHTML = `마지막 접속 <b>${esc(d.at || d.fileAt || '')}</b> · PC ${esc(d.pc || '')} · IP ${esc(d.ip || '?')} · ${d.test ? '테스트 키' : '실제 키'}`;
-    out.innerHTML = d.ok ? `<p class="small" style="margin:4px 0"><b style="color:var(--ok)">✓ 로그인 성공</b> (서버 ${esc(d.zone || '')})</p>` + ecProbeTable(d.probe)
-      : `<div class="banner" style="margin:0">${esc(d.error || '접속 실패')}${/IP/i.test(d.error || '') ? `<br><b>이카운트 → ERP → API인증키발급 → IP등록</b>에 <b>${esc(d.ip || '')}</b>를 등록하면 1시간 안에 자동으로 다시 시도합니다.` : ''}</div>`;
-  } catch (e) { st.textContent = '결과를 읽지 못했습니다: ' + ((e && e.message) || e); }
-}
-async function ecLoadState() {
-  if (S.ecLoaded) return; S.ecLoaded = true; ecLoadDrop();
-  try { ecShowState(await apiRaw('ecountStatus')); } catch (e) { $('ec-state').textContent = '확인 못 함'; S.ecLoaded = false; }
-}
-function ecShowState(st) {
-  S.ec = st; const el = $('ec-state');
-  el.className = 'pill ' + (st.hasKey ? 'ok' : 'mute'); el.textContent = st.hasKey ? `저장됨 · ${st.test ? '테스트 키' : '실제 키'}` : '아직 키 없음';
-  if (!$('ec-com').value) $('ec-com').value = st.com || ''; if (!$('ec-user').value) $('ec-user').value = st.user || ''; $('ec-test').checked = !!st.test;
-}
-$('up-ecbox').addEventListener('click', async (e) => {
-  if (e.target.id === 'ec-drop') { ecLoadDrop(); return; }
-  const id = e.target.id; if (id !== 'ec-save' && id !== 'ec-try') return;
-  if (!guard()) return;
-  const b = e.target; b.disabled = true; const t0 = b.textContent; b.textContent = id === 'ec-save' ? '저장 중…' : '확인 중…';
-  try {
-    const key = $('ec-key').value.trim();
-    if (id === 'ec-save' || key || !(S.ec && S.ec.hasKey)) { ecShowState(await apiRaw('saveEcountConf', $('ec-com').value, $('ec-user').value, key, $('ec-test').checked)); $('ec-key').value = ''; if (id === 'ec-save') toast('이카운트 연결 정보를 저장했습니다'); }
-    if (id === 'ec-try') {
-      const r = await apiRaw('ecountTest', $('ec-extra').value);
-      $('ec-out').innerHTML = `<p class="small" style="margin:4px 0"><b style="color:var(--ok)">✓ 로그인 성공</b> (서버 ${esc(r.zone)} · ${r.test ? '테스트' : '실제'})</p>` + ecProbeTable(r.results) +
-        '<p class="small muted" style="margin:4px 0 0">이 표를 캡처해서 보내 주시면 자동 연동을 맞춰 만들겠습니다.</p>';
-    }
-  } catch (err) { $('ec-out').innerHTML = `<div class="banner" style="margin:0">${esc((err && err.message) || err)}</div>`; }
-  finally { b.disabled = false; b.textContent = t0; }
 });
 // 매출장 주소는 넣자마자 저장 ([가져오기]를 안 눌러도, 화면이 새로 열려도 남아 있게)
 $('up-cpbox').addEventListener('change', (e) => {
