@@ -2341,7 +2341,7 @@ function upRows() {
     if (filt && no && S.orderDone.has(no)) { st.done++; continue; }
     // 위치 칸이 있으면 그 줄은 그 창고에서 (예: 쿠팡 그로스 = 쿠팡 휴책/유큐어), 없으면 N배송 → 파스토 · 나머지 → 고른 창고
     const lt = u.cLoc >= 0 ? norm(r[u.cLoc]) : '';
-    out.push({ r, no, day: rowDay, loc: lt ? locOf(lt, u.loc) : filt && u.splitN && u.cAttr >= 0 && isNdelivery(r[u.cAttr]) ? 'fassto' : u.loc });
+    out.push({ r, no, day: rowDay, site: u.cMall >= 0 ? norm(r[u.cMall]) : '', loc: lt ? locOf(lt, u.loc) : filt && u.splitN && u.cAttr >= 0 && isNdelivery(r[u.cAttr]) ? 'fassto' : u.loc });
   }
   u.stats = st;
   return out;
@@ -2349,13 +2349,14 @@ function upRows() {
 function upGroups() {
   const u = S.up, g = new Map();
   if (u.cName < 0 || u.cQty < 0) return [];
-  for (const { r, loc, day } of upRows()) {
+  for (const { r, loc, day, site } of upRows()) {
     const name = norm(r[u.cName]); if (!name) continue;
     const opt = u.cOpt >= 0 ? norm(r[u.cOpt]) : '';
     const q = toNum(r[u.cQty]), pr = u.cPrice >= 0 ? toNum(r[u.cPrice]) : 0;
     const key = opt ? `${name} ¦ ${opt}` : name;
-    const e = g.get(key) || { key, name, opt, qty: 0, rows: 0, amt: 0, pq: 0, locQty: {} };
-    e.qty += q; e.rows++; e.locQty[loc + '|' + (day || '')] = (e.locQty[loc + '|' + (day || '')] || 0) + q; if (pr > 0) { e.amt += pr * q; e.pq += q; } g.set(key, e);
+    const e = g.get(key) || { key, name, opt, qty: 0, rows: 0, amt: 0, pq: 0, locQty: {}, sites: {} };
+    const lk = loc + '|' + (day || '') + (site ? '|' + site : '');   // 창고|날짜|판매처(쇼핑몰)
+    e.qty += q; e.rows++; e.locQty[lk] = (e.locQty[lk] || 0) + q; if (site) e.sites[site] = (e.sites[site] || 0) + q; if (pr > 0) { e.amt += pr * q; e.pq += q; } g.set(key, e);
   }
   return [...g.values()].sort((a, b) => b.qty - a.qty);
 }
@@ -2434,8 +2435,10 @@ function updateUpload() {
   if (sb) {
     const st = u.stats || {}, used = st.total - (st.otherDay || 0) - (st.cancel || 0) - (st.done || 0) - (st.noDate || 0) - (st.otherMall || 0) - (st.notShip || 0);
     const fa = m.groups.reduce((x, e) => x + ((e.locQty || {}).fassto || 0), 0);
+    const siteQ = {}; m.groups.forEach((e) => Object.entries(e.sites || {}).forEach(([k, v]) => { siteQ[k] = (siteQ[k] || 0) + v; }));
+    const siteTxt = Object.keys(siteQ).length ? `<br><span class="small">판매처: ${Object.entries(siteQ).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<b>${esc(k)}</b> ${fmt(v)}`).join(' · ')} (주문 수량)</span>` : '';
     sb.innerHTML = u.cDate >= 0
-      ? `${u.source ? `<b>${esc(u.source)}</b> · ` : ''}주문 ${fmt(st.total)}줄 중 ` + (used ? `<b>${rangeLabel(u)} ${/주문|결제/.test(u.header[u.cDate] || '') ? '주문' : '발송'} ${fmt(used)}줄</b>만 뺍니다 (날짜별로 기록)` : `<b>${rangeLabel(u)}에 새로 뺄 주문이 없습니다</b>`) + (st.otherDay ? ` · 다른 날 ${fmt(st.otherDay)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '') + (st.done ? ` · <b>이미 뺀 주문 ${fmt(st.done)}줄 제외</b>` : '') + (st.noDate ? ` · 발송일 없음(미발송) ${fmt(st.noDate)}줄 제외` : '') + (st.notShip ? ` · 아직 출고완료 아닌 ${fmt(st.notShip)}줄 제외` : '') + (st.otherMall ? ` · 네이버·쿠팡 ${fmt(st.otherMall)}줄 제외 (따로 빠짐)` : '') + (fa ? ` · N배송 ${fmt(fa)}개는 파스토에서` : '')
+      ? `${u.source ? `<b>${esc(u.source)}</b> · ` : ''}주문 ${fmt(st.total)}줄 중 ` + (used ? `<b>${rangeLabel(u)} ${/주문|결제/.test(u.header[u.cDate] || '') ? '주문' : '발송'} ${fmt(used)}줄</b>만 뺍니다 (날짜별로 기록)` : `<b>${rangeLabel(u)}에 새로 뺄 주문이 없습니다</b>`) + (st.otherDay ? ` · 다른 날 ${fmt(st.otherDay)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '') + (st.done ? ` · <b>이미 뺀 주문 ${fmt(st.done)}줄 제외</b>` : '') + (st.noDate ? ` · 발송일 없음(미발송) ${fmt(st.noDate)}줄 제외` : '') + (st.notShip ? ` · 아직 출고완료 아닌 ${fmt(st.notShip)}줄 제외` : '') + (st.otherMall ? ` · 네이버·쿠팡 ${fmt(st.otherMall)}줄 제외 (따로 빠짐)` : '') + (fa ? ` · N배송 ${fmt(fa)}개는 파스토에서` : '') + siteTxt
       : `발송일 열을 찾지 못해 <b>모든 줄</b>을 뺍니다` + (st.done ? ` · 이미 뺀 주문 ${fmt(st.done)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '');
   }
   $('up-unres').innerHTML = m.unresolved ? `<b style="color:var(--bad)">아직 연결 안 된 ${m.unresolved}종류</b>의 SKU를 골라 주세요.` : '모두 연결됐습니다.';
@@ -2475,7 +2478,7 @@ function renderUpload() {
       <b>배수</b> = 주문 1개당 실제로 나가는 SKU 개수 (예: "2개 세트" 옵션이면 2).</p>
     <div class="tablebox"><table><thead><tr><th>엑셀의 상품명 · 옵션</th><th class="n">${u.mode === 'in' ? '입고 수량' : '주문 수량'}</th><th>SKU</th><th class="n">배수</th><th class="n">${u.mode === 'in' ? '재고에 더함' : '재고에서 뺌'}</th></tr></thead><tbody>
       ${groups.map((e) => { const r = upResolve(e); return `<tr>
-        <td class="wrapcell">${esc(e.name)}${e.opt ? `<br><span class="muted small">${esc(e.opt)}</span>` : ''}</td>
+        <td class="wrapcell">${esc(e.name)}${e.opt ? `<br><span class="muted small">${esc(e.opt)}</span>` : ''}${Object.keys(e.sites || {}).length ? `<br><span class="small" style="color:var(--accent)">${Object.entries(e.sites).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${fmt(v)}`).join(' · ')}</span>` : ''}</td>
         <td class="n">${fmt(e.qty)}</td>
         <td><select data-pick="${esc(e.key)}" style="max-width:300px">${skuOpts(r.sku)}</select>${r.known ? ' <span class="pill ok">자동</span>' : r.rule ? ' <span class="pill ok" title="매칭 규칙으로 연결">규칙</span>' : ''}${r.note ? `<div class="small" style="color:var(--warn)">${esc(r.note)}</div>` : ''}</td>
         <td class="n"><input type="number" min="1" style="width:64px" data-mult="${esc(e.key)}" value="${r.mult}"></td>
@@ -2528,7 +2531,7 @@ async function applyUpload() {
     }
   } else {
     list = [];
-    for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) { if (!q) continue; const [l, dd] = lk.split('|'); if (q < 0) { list.push({ sku, loc: l, qty: -q, type: 'return', date: dd || date, memo: memo(p) + ' · 반품 되돌림' }); continue; } list.push({ sku, loc: l, qty: -q, type: l === 'fassto' ? 'nsale' : l === 'hck' || l === 'ycu' || l === 'coupang' ? 'csale' : 'ship', date: dd || date, memo: memo(p) + (dd ? ` · ${dd.slice(5)} 주문분` : '') }); }
+    for (const [sku, p] of per) for (const [lk, q] of Object.entries(p.locQty)) { if (!q) continue; const [l, dd, site] = lk.split('|'); const ex = site ? { partner: site } : {}; if (q < 0) { list.push({ sku, loc: l, qty: -q, type: 'return', date: dd || date, memo: memo(p) + ' · 반품 되돌림', ...ex }); continue; } list.push({ sku, loc: l, qty: -q, type: l === 'fassto' ? 'nsale' : l === 'hck' || l === 'ycu' || l === 'coupang' ? 'csale' : 'ship', date: dd || date, memo: memo(p) + (dd ? ` · ${dd.slice(5)} 주문분` : '') + (site ? ` · ${site}` : ''), ...ex }); }
     list.sort((a, b) => a.date.localeCompare(b.date));
     if (!list.length) { toast(dayMode ? '고른 날짜에 발송된 주문이 없습니다' : '뺄 수량이 없습니다'); return; }
   }
