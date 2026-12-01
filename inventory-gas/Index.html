@@ -2518,6 +2518,7 @@ function renderUpload() {
       <label class="f"><span><input type="checkbox" id="up-remember"${u.remember ? ' checked' : ''}> 이번에 고른 연결을 기억하기</span></label>
       <span class="grow"></span>
       <span class="muted" id="up-total"></span>
+      ${u.po ? '<button id="up-learn" title="재고는 그대로 두고, 상품 연결과 열 위치만 기억 (지난 입고 탭으로 미리 연결해 둘 때)">연결만 기억 (입고 안 함)</button>' : ''}
       <button class="primary" id="up-apply" disabled>${u.mode === 'in' ? '재고에 입고하기' : '재고에서 출고하기'}</button>
     </div>`;
   updateUpload();
@@ -2574,7 +2575,7 @@ async function applyUpload() {
   const btn = $('up-apply'); btn.disabled = true;
   const units = list.filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(m.qty), 0);
   try {
-    if (u.po) api('saveConf', { poCols: JSON.stringify({ name: u.header[u.cName] || '', opt: u.cOpt >= 0 ? u.header[u.cOpt] : '', qty: u.header[u.cQty] || '' }) }).catch(() => {});   // 자동 입고가 같은 열을 쓰게
+    if (u.po) api('saveConf', { poCols: poColsOf(u) }).catch(() => {});   // 자동 입고가 같은 열을 쓰게
     const orderNos = u.mode === 'out' || u.po ? [...new Map(upRows().filter((x) => x.no).map((x) => [x.no, { no: x.no, day: x.day || date }])).values()] : [];
     applyData(await api('applyUpload', list, newMaps, $('up-body').dataset.sig, u.file, u.po ? '중국 발주서 입고' : u.mode === 'in' ? '엑셀 입고' : dayMode ? '주문서 출고 (' + (u.day2 && u.day2 !== u.day ? u.day + '~' + u.day2 : u.day) + ')' : '주문서 출고', orderNos, dayMode ? u.day : date));
     toast(`${fmt(units)}개 ${u.mode === 'in' ? '입고' : '출고'}했습니다`);
@@ -3192,8 +3193,8 @@ async function loadPoSheet() {
   const b = $('up-po-go'); b.disabled = true; b.textContent = '가져오는 중…';
   try {
     const r = await apiRaw('readPoSheet', url, from);
-    if (S.canWrite && (url !== (S.conf || {}).poSheet || from !== (S.conf || {}).poFrom)) api('saveConf', { poSheet: url, poFrom: from }).then(applyData).catch(() => {});
-    if (r.values.length < 2) { toast(r.tabs.length ? '입고 탭에 내용이 없습니다' : `${md(from)} 이후의 '날짜 입고' 탭이 없습니다`); S.up = null; renderUpload(); return; }
+    if (S.canWrite && url !== (S.conf || {}).poSheet) api('saveConf', { poSheet: url }).then(applyData).catch(() => {});   // 날짜는 저장 안 함 (미리보기로 예전 탭을 봐도 자동 입고 시작일은 그대로)
+    if (r.values.length < 2) { S.up = null; renderUpload(); $('up-body').innerHTML = `<div class="banner info">${r.tabs.length ? '입고 탭에 내용이 없습니다.' : `<b>${md(from)} 이후에 생긴 '날짜 입고' 탭이 아직 없습니다.</b> 새 입고 탭이 생기면 자동 입고가 넣어 줍니다.`}<br>미리 상품을 연결해 두려면 <b>이 날짜부터</b>를 예전 날짜(예: 11/24)로 바꿔 [입고 탭 가져오기] → SKU 고르기 → <b>[연결만 기억 (입고 안 함)]</b>을 누르세요. 재고는 바뀌지 않습니다.</div>`; return; }
     const header = r.values[0].map((x, i) => norm(x) || `열 ${i + 1}`), ci = (l) => guessCol(header, l);
     const cName = (() => { const i = ci(['품목명', '제품명', '품명', '상품명', '모델명', '품목', '제품', '모델']); return i >= 0 ? i : 2; })();
     const cQty = (() => { const i = ci(['입고수량', '수량', '입고 수량', '총수량', 'QTY']); if (i >= 0) return i; const rows = r.values.slice(1); for (let k = header.length - 2; k >= 2; k--) if (rows.every((x) => !norm(x[k]) || toNum(x[k]))) return k; return -1; })();
@@ -3216,7 +3217,7 @@ function renderPoAuto() {
   const box = $('up-poauto'); if (!box) return;
   const c = S.conf || {}, on = c.poAuto === 'on'; let L = null; try { L = c.poAutoLog ? JSON.parse(c.poAutoLog) : null; } catch (e) { L = null; }
   const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 자동 실행 실패: ${esc(L.error)}</span>` : `마지막 확인 ${esc((L.at || '').slice(5, 16))} · 새 입고 <b>${fmt(L.units || 0)}개</b>${L.pendingCount ? ` · <b style="color:var(--warn)">연결 필요 ${L.pendingCount}줄</b> (위에서 [입고 탭 가져오기]로 연결)` : ''}`) : '아직 자동 실행 기록이 없습니다';
-  box.innerHTML = `<b>자동 입고</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? '켜짐 · 1시간마다' : '꺼짐'}</span>
+  box.innerHTML = `<b>자동 입고</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? `켜짐 · 1시간마다 · ${md(c.poFrom || '')} 이후 탭` : '꺼짐'}</span>
     <button class="sm ${on ? '' : 'primary'}" id="up-poauto-toggle">${on ? '자동 입고 끄기' : '자동 입고 켜기'}</button>
     <button class="sm" id="up-poauto-run">지금 확인</button><span class="small grow">${last}</span>`;
 }
@@ -3224,7 +3225,10 @@ $('up-pobox').addEventListener('click', async (e) => {
   if (e.target.id === 'up-poauto-toggle') {
     if (!guard()) return;
     const c = S.conf || {}, on = c.poAuto !== 'on';
-    if (on && !c.poCols) { toast("먼저 [입고 탭 가져오기]로 한 번 넣어 주세요 (상품 연결을 배워야 해서)"); return; }
+    if (on && !c.poSheet && !norm($('up-po-url').value)) { toast('먼저 발주서 시트 주소를 넣어 주세요'); return; }
+    const from = $('up-po-from').value || '2026-11-28';
+    if (on && !confirm(`${md(from)} 이후에 생긴 '날짜 입고' 탭부터 자동으로 본사창고에 입고합니다.\n(그 전 탭은 넣지 않습니다. 날짜가 맞나요?)`)) return;
+    if (on) await api('saveConf', { poSheet: norm($('up-po-url').value) || c.poSheet || '', poFrom: from }).catch(() => {});
     try { applyData(await api('setAutoPo', on)); renderPoAuto(); toast(on ? '1시간마다 새 입고 탭을 확인해서 자동으로 넣습니다' : '자동 입고를 껐습니다'); } catch (err) { writeFail(err); }
   }
   if (e.target.id === 'up-poauto-run') {
@@ -3390,7 +3394,21 @@ $('up-body').addEventListener('change', (e) => {
   else return;
   if (el.id === 'up-cname' || el.id === 'up-copt' || el.id === 'up-cqty' || el.id === 'up-cprice') renderUpload(); else updateUpload();
 });
-$('up-body').addEventListener('click', (e) => { if (e.target.id === 'up-apply') applyUpload(); });
+$('up-body').addEventListener('click', (e) => { if (e.target.id === 'up-apply') applyUpload(); if (e.target.id === 'up-learn') poLearn(); });
+// 중국 발주서: 입고는 하지 않고 상품 연결(연결표)과 열 위치만 저장 → 자동 입고가 다음 입고 탭부터 알아서 넣음
+async function poLearn() {
+  if (!guard()) return;
+  const u = S.up; if (!u || !u.po) return;
+  const maps = []; let left = 0;
+  for (const e of upGroups()) { const r = upResolve(e); if (!r.sku) { left++; continue; } maps.push({ id: hash(e.key), key: e.key, sku: r.sku, mult: r.mult }); }
+  try {
+    await api('saveConf', { poCols: poColsOf(u) });
+    if (maps.length) applyData(await api('saveMaps', maps));
+    $('up-po-from').value = (S.conf && S.conf.poFrom) || '2026-11-28'; S.poFromTouched = false;   // 미리보기로 바꾼 날짜는 원래대로
+    renderUpload(); toast(`상품 연결 ${maps.length}개를 기억했습니다 (재고는 그대로)` + (left ? ` · 아직 안 고른 ${left}개` : ''));
+  } catch (err) { writeFail(err); }
+}
+const poColsOf = (u) => JSON.stringify({ name: u.header[u.cName] || '', opt: u.cOpt >= 0 ? u.header[u.cOpt] : '', qty: u.header[u.cQty] || '' });
 function setUpMode(mode) {
   S.upMode = mode;
   for (const b of document.querySelectorAll('[data-upmode]')) b.setAttribute('aria-pressed', String(b.dataset.upmode === mode));

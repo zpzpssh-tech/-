@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-01.10';
+const APP_VERSION = '2026-12-01.11';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -1020,7 +1020,13 @@ function autoPoInbound_() {
   if (!c.poSheet) throw new Error('중국 발주서 시트 주소가 저장되어 있지 않습니다.');
   let cols = {}; try { cols = JSON.parse(c.poCols || '{}'); } catch (e) { cols = {}; }
   const t = readPoSheet(c.poSheet, c.poFrom || ''), v = t.values, head = v[0] || [];
-  const ci = (name) => (name ? head.indexOf(name) : -1), cName = ci(cols.name), cOpt = ci(cols.opt), cQty = ci(cols.qty), cNo = head.length - 1;
+  const ci = (name) => (name ? head.indexOf(name) : -1), cNo = head.length - 1;
+  // 열 위치: 화면에서 정한 것 → 없으면 제목으로 짐작 (상품명: 품목명·제품명…, 수량: 입고수량·수량…)
+  const guess = (names) => { for (const n of names) { const i = head.findIndex((h, k) => k >= 2 && k < cNo && String(h).indexOf(n) >= 0); if (i >= 0) return i; } return -1; };
+  let cName = ci(cols.name), cOpt = ci(cols.opt), cQty = ci(cols.qty);
+  if (cName < 0) cName = guess(['품목명', '제품명', '품명', '상품명', '모델명', '품목', '제품', '모델']);
+  if (cQty < 0) cQty = guess(['입고수량', '수량', '총수량', 'QTY']);
+  if (cName < 0 && v.length > 1) cName = 2;
   if (cName < 0 || cQty < 0) throw new Error('입고 탭의 상품명·수량 열을 모릅니다. 화면에서 [입고 탭 가져오기]로 한 번 넣어 주세요.');
   const liveB = new Set(rows_(TABS.MOVE).map((r) => str_(r[7])).filter(Boolean));
   const done = new Set(rows_(TABS.ORDER).filter((r) => !str_(r[4]) || liveB.has(str_(r[4]))).map((r) => str_(r[0])));
