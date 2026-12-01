@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-01.04';
+const APP_VERSION = '2026-12-01.05';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -1008,6 +1008,73 @@ function setAutoNaver(on, hour, source) {
   return getData();
 }
 /** 화면: 쿠팡 매일 자동 출고 켜기/끄기 */
+/* ---------- 이카운트 ERP 오픈 API ----------
+ * 회사코드·사용자ID·API 인증키는 스크립트 속성(구글 안)에만 저장: 시트·화면·GitHub에는 안 남음. 화면에는 '저장됨' 여부만.
+ * 순서: Zone(회사코드로 서버 위치) → OAPILogin(SESSION_ID) → 각 API (?SESSION_ID=...) */
+const EC_P = { com: 'EC_COM', user: 'EC_USER', key: 'EC_KEY', test: 'EC_TEST' };
+function ecConf_() { const P = PropertiesService.getScriptProperties(); return { com: P.getProperty(EC_P.com) || '', user: P.getProperty(EC_P.user) || '', key: P.getProperty(EC_P.key) || '', test: P.getProperty(EC_P.test) === '1' }; }
+function ecountStatus() { const c = ecConf_(); return { com: c.com, user: c.user, hasKey: !!c.key, test: c.test }; }
+function saveEcountConf(com, user, key, test) {
+  const P = PropertiesService.getScriptProperties();
+  com = str_(com); user = str_(user); key = str_(key);
+  if (!/^[0-9A-Za-z]{1,20}$/.test(com)) throw new Error('회사코드를 확인해 주세요 (숫자·영문)');
+  if (!user) throw new Error('사용자 ID를 넣어 주세요');
+  P.setProperty(EC_P.com, com); P.setProperty(EC_P.user, user); P.setProperty(EC_P.test, test ? '1' : '0');
+  if (key) P.setProperty(EC_P.key, key);   // 비워 두면 예전 키 그대로
+  CacheService.getScriptCache().remove('ec:sess');
+  return ecountStatus();
+}
+function ecPost_(url, body) {
+  const r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body || {}), muteHttpExceptions: true });
+  const code = r.getResponseCode(), text = r.getContentText('UTF-8');
+  let json = null; try { json = JSON.parse(text); } catch (e) { json = null; }
+  return { code, json, text: json ? '' : text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200) };
+}
+const ecErr_ = (j) => { if (!j) return ''; const e = j.Error || (j.Errors && j.Errors[0]) || null; return e ? str_(e.Message || e.MESSAGE || JSON.stringify(e)).slice(0, 200) : ''; };
+function ecLogin_(fresh) {
+  const c = ecConf_(); if (!c.com || !c.user || !c.key) throw new Error('이카운트 회사코드·ID·인증키를 먼저 저장해 주세요');
+  const cache = CacheService.getScriptCache(), hit = !fresh && cache.get('ec:sess');
+  if (hit) return JSON.parse(hit);
+  const pre = c.test ? 'sboapi' : 'oapi';
+  let z = ecPost_('https://' + pre + '.ecount.com/OAPI/V2/Zone', { COM_CODE: c.com });
+  if (!(z.json && z.json.Data && z.json.Data.ZONE) && pre !== 'oapi') z = ecPost_('https://oapi.ecount.com/OAPI/V2/Zone', { COM_CODE: c.com });   // 서버 위치는 실제 서버에서도 물어봄
+  const zone = z.json && z.json.Data && z.json.Data.ZONE;
+  if (!zone) throw new Error('이카운트 서버 위치(Zone)를 못 찾았습니다: ' + (ecErr_(z.json) || z.text || ('HTTP ' + z.code)) + ' · 회사코드를 확인해 주세요');
+  const host = 'https://' + pre + zone + '.ecount.com/OAPI/V2/';
+  const l = ecPost_(host + 'OAPILogin', { COM_CODE: c.com, USER_ID: c.user, API_CERT_KEY: c.key, LAN_TYPE: 'ko-KR', ZONE: zone });
+  const d = l.json && l.json.Data, sess = d && d.Datas && d.Datas.SESSION_ID;
+  if (!sess) throw new Error('이카운트 로그인 실패: ' + ((d && d.Message) || ecErr_(l.json) || l.text || ('HTTP ' + l.code)) + (c.test ? ' (테스트 키는 테스트 서버용, 실제 키면 [테스트 키] 체크를 끄세요)' : ' (테스트 키면 [테스트 키]를 체크하세요)'));
+  const out = { host, sess, zone };
+  cache.put('ec:sess', JSON.stringify(out), 1200);   // 20분 기억
+  return out;
+}
+/** 이카운트 API 한 번 부르기 (세션이 끝났으면 한 번 다시 로그인) */
+function ecCall_(path, body) {
+  let s = ecLogin_(false), r = ecPost_(s.host + path + '?SESSION_ID=' + encodeURIComponent(s.sess), body);
+  if (r.json && /session|세션|로그인/i.test(ecErr_(r.json))) { s = ecLogin_(true); r = ecPost_(s.host + path + '?SESSION_ID=' + encodeURIComponent(s.sess), body); }
+  return r;
+}
+/** 결과 요약: 몇 건, 칸 이름들 (값은 화면에 안 보냄) */
+function ecSummary_(r) {
+  const j = r.json, d = j && j.Data;
+  let list = d && (d.Result || d.Datas || d.DataList || d.Data);
+  if (list && !Array.isArray(list) && typeof list === 'object') list = Object.values(list).find(Array.isArray) || null;
+  return { http: r.code, status: j ? str_(j.Status) : '', error: ecErr_(j) || (j ? '' : r.text), count: Array.isArray(list) ? list.length : (d && d.TotalCnt) || null, fields: Array.isArray(list) && list[0] ? Object.keys(list[0]).slice(0, 40) : [] };
+}
+/** 연결 테스트: 로그인 + 가져오기(조회) API들이 되는지. extra = 이카운트 API 목록에서 본 경로를 직접 넣어 볼 때 */
+function ecountTest(extra) {
+  const s = ecLogin_(true), day = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+  const from = Utilities.formatDate(new Date(Date.now() - 3 * 86400000), Session.getScriptTimeZone(), 'yyyyMMdd');
+  const tries = [
+    ['품목 목록', 'InventoryBasic/GetBasicProductsList', {}],
+    ['재고현황', 'InventoryBalance/GetListInventoryBalanceStatus', { BASE_DATE: day }],
+    ['창고별 재고현황', 'InventoryBalance/GetListInventoryBalanceStatusByLocation', { BASE_DATE: day }],
+  ];
+  if (str_(extra)) tries.push(['직접 넣은 경로', str_(extra).replace(/^\/?(OAPI\/V2\/)?/i, ''), { BASE_DATE: day, FROM_DATE: from, TO_DATE: day }]);
+  const out = [];
+  tries.forEach(([label, path, body], i) => { if (i) Utilities.sleep(1100); let r; try { r = ecSummary_(ecCall_(path, body)); } catch (e) { r = { error: String(e.message || e) }; } out.push(Object.assign({ label, path }, r)); });
+  return { zone: s.zone, test: ecConf_().test, results: out };
+}
 function setAutoCoupang(on, hour) {
   const ch = { coupangAuto: on ? 'on' : 'off', coupangAutoHour: String(Number(hour) || 11) };
   saveConf(ch);
