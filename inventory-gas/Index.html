@@ -3743,18 +3743,48 @@ $('qt-list').addEventListener('click', async (e) => {
     try { applyData(await api('deleteQuote', r.dataset.qremove)); toast('견적서를 삭제했습니다'); } catch (err) { writeFail(err); }
   }
 });
+/* 도장 이미지: 구글 시트 한 칸(5만 글자)에 들어가도록 줄임.
+ * 흰 바탕은 투명하게 지우고 색을 단순하게 만든 뒤(도장만 남김), 글자 수가 기준 이하가 될 때까지 크기를 줄임. 그래도 크면 JPG로 */
+const SEAL_MAX = 38000;
+function compressSeal(src) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      for (const px of [240, 200, 170, 140, 120, 100]) {
+        const k = Math.min(1, px / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+        const g = cv.getContext('2d'); g.drawImage(img, 0, 0, cv.width, cv.height);
+        const d = g.getImageData(0, 0, cv.width, cv.height), a = d.data;
+        for (let i = 0; i < a.length; i += 4) {
+          const lum = 0.3 * a[i] + 0.59 * a[i + 1] + 0.11 * a[i + 2];
+          if (a[i + 3] < 40 || lum > 215) { a[i] = a[i + 1] = a[i + 2] = 255; a[i + 3] = 0; continue; }   // 흰 바탕·옅은 얼룩 → 투명
+          for (let j = 0; j < 3; j++) a[i + j] = Math.round(a[i + j] / 32) * 32 > 255 ? 255 : Math.round(a[i + j] / 32) * 32;   // 색 단순하게
+          a[i + 3] = 255;
+        }
+        g.putImageData(d, 0, 0);
+        const out = cv.toDataURL('image/png');
+        if (out.length <= SEAL_MAX) { res(out); return; }
+      }
+      const cv = document.createElement('canvas'), k = Math.min(1, 140 / Math.max(img.width, img.height));
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+      const jpg = cv.toDataURL('image/jpeg', 0.8);
+      if (jpg.length <= SEAL_MAX) res(jpg); else rej(new Error('도장 이미지를 충분히 줄이지 못했습니다. 도장 부분만 잘라서 다시 올려 주세요.'));
+    };
+    img.onerror = () => rej(new Error('이미지를 읽지 못했습니다'));
+    img.src = src;
+  });
+}
 $('cf-seal').addEventListener('change', (e) => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
-  const img = new Image(), rd = new FileReader();
-  rd.onload = () => { img.onload = () => {
-    // 도장은 가로세로 최대 240px PNG로 줄여서 저장 (시트 한 칸에 들어가도록)
-    const k = Math.min(1, 240 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
-    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-    S.sealDraft = cv.toDataURL('image/png');
-    $('cf-seal-preview').src = S.sealDraft; $('cf-seal-preview').hidden = false; $('cf-seal-clear').hidden = false;
-    toast('도장을 불러왔습니다. \'회사 정보 저장\'을 눌러 주세요');
-  }; img.src = rd.result; };
+  const rd = new FileReader();
+  rd.onload = async () => {
+    try {
+      S.sealDraft = await compressSeal(rd.result);
+      $('cf-seal-preview').src = S.sealDraft; $('cf-seal-preview').hidden = false; $('cf-seal-clear').hidden = false;
+      toast('도장을 불러왔습니다 (배경은 투명하게). \'회사 정보 저장\'을 눌러 주세요');
+    } catch (err) { toast(err.message || String(err)); }
+  };
   rd.readAsDataURL(f);
 });
 $('cf-seal-clear').addEventListener('click', () => { S.sealDraft = ''; $('cf-seal-preview').hidden = true; $('cf-seal-clear').hidden = true; $('cf-seal').value = ''; });
@@ -3785,6 +3815,7 @@ $('cf-save').addEventListener('click', async () => {
   if (!obj.label) { toast('회사 구분 이름이나 상호를 적어 주세요'); return; }
   const prev = S.sups.find((x) => x.id === S.supEdit) || {};
   obj.seal = S.sealDraft !== null ? S.sealDraft : prev.seal || '';
+  if (obj.seal && obj.seal.length > SEAL_MAX) { try { obj.seal = await compressSeal(obj.seal); } catch (err) { toast(err.message || String(err)); return; } }   // 예전에 넣은 큰 도장도 저장할 때 줄임
   const id = S.supEdit || ('s' + Date.now().toString(36));
   try {
     applyData(await api('saveConf', { ['sup:' + id]: JSON.stringify(obj) }));

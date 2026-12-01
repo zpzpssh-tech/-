@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-01.11';
+const APP_VERSION = '2026-12-01.12';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -634,7 +634,7 @@ function saveConf(obj) {
     const add = [], at = now_();
     Object.keys(obj || {}).forEach((k) => {
       const v = String(obj[k] === null || obj[k] === undefined ? '' : obj[k]);
-      if (v.length > 49000) throw new Error('도장 이미지가 너무 큽니다. 200KB 이하의 작은 이미지로 올려 주세요.');
+      if (v.length > 49000) throw new Error('저장할 내용이 너무 큽니다 (시트 한 칸은 약 5만 글자까지). 도장 이미지는 도장 부분만 잘라서 다시 올려 주세요.');
       if (idx.has(k)) putRow_(TABS.CONF, idx.get(k), [k, v, at]); else add.push([k, v, at]);
     });
     append_(TABS.CONF, add);
