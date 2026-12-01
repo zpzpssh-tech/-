@@ -1765,14 +1765,29 @@ function xferWhere(m, ix) {
 }
 const moveName = (m) => (/^fassto_(in|out)$/.test(m.type) ? '파스토 이동' : /^cp_(in|out)$/.test(m.type) ? '쿠팡 그로스 이동' : MOVE[m.type] || m.type);
 const moveQtyTd = (m) => (isXfer(m) ? `<td class="n">${fmt(Math.abs(m.qty))} 이동</td>` : `<td class="n ${m.qty < 0 ? 'neg' : 'pos'}">${signed(m.qty)}</td>`);
+/** 어디서 팔렸는지(판매처): 이카운트 쇼핑몰명·거래처 → 그대로, 쿠팡 그로스 → 계정, N배송 → 네이버, 나머지는 기록 메모·묶음 이름으로 짐작 */
+function moveSource(m) {
+  if (m.partner) return m.partner;
+  const t = `${m.memo || ''} ${m.batchLabel || ''}`;
+  if (m.type === 'csale') return m.loc === 'hck' ? '쿠팡 휴책 (그로스)' : m.loc === 'ycu' ? '쿠팡 유큐어 (그로스)' : '쿠팡 그로스';
+  if (m.type === 'nsale') return '네이버 (N배송)';
+  if (!SALES.has(m.type) && m.type !== 'return') return '';
+  if (/쿠팡/.test(t)) return '쿠팡 (판매자배송)';
+  if (/네이버|naver/i.test(t)) return '네이버 (판매자배송)';
+  if (/ESK|이카운트/i.test(t)) return '이카운트 쇼핑몰';
+  return '';
+}
 function openSku(code) {
   const s = S.skus.get(code); if (!s) return;
   const r = ledger(stockWin()).get(code) || {};
   const ix = xferIndex();
   const recent = S.moves.filter((m) => m.sku === code && !xferHidden(m, ix)).sort((a, b) => -cmpMove(a, b)).slice(0, 8);
   const recRow = (m) => {
-    const note = m.memo && !/^엑셀 재고 불러오기/.test(m.memo) ? `<div class="muted small">${esc(String(m.memo).slice(0, 60))}</div>` : '';
-    return `<tr><td>${esc(m.date)}</td><td>${esc(moveName(m))}${m.partner ? ' · ' + esc(m.partner) : ''}${note}</td><td>${esc(isXfer(m) ? xferWhere(m, ix) : LOC[m.loc] || '')}</td>${moveQtyTd(m)}</tr>`;
+    // 둘째 줄: 엑셀 파일 이름 대신 '어디서 팔렸는지' (쇼핑몰·채널). 파일·자동 기록이 아닌 손으로 쓴 메모는 그대로
+    const src = moveSource(m), fileMemo = /\.(xlsx|xls|csv)\b|매출장|주문분|자동 출고|엑셀 재고 불러오기/i.test(m.memo || '');
+    const line2 = src || (m.memo && !fileMemo ? String(m.memo).slice(0, 60) : '');
+    const note = line2 ? `<div class="small" style="color:${src ? 'var(--accent)' : 'var(--muted)'}">${esc(line2)}</div>` : '';
+    return `<tr><td>${esc(m.date)}</td><td>${esc(moveName(m))}${note}</td><td>${esc(isXfer(m) ? xferWhere(m, ix) : LOC[m.loc] || '')}</td>${moveQtyTd(m)}</tr>`;
   };
   $('sk-title').innerHTML = `${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.option || '')}</span>`;
   $('sk-body').innerHTML = `
