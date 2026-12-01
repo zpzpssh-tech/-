@@ -3158,6 +3158,19 @@ $('up-cpbox').addEventListener('click', async (e) => {
     catch (err) { writeFail(err); } finally { e.target.disabled = false; e.target.textContent = '지금 실행'; }
   }
 });
+// 매출장 주소는 넣자마자 저장 ([가져오기]를 안 눌러도, 화면이 새로 열려도 남아 있게)
+$('up-cpbox').addEventListener('change', (e) => {
+  if (!/^up-cp-(hck|ycu|cpg)$/.test(e.target.id) || !S.canWrite) return;
+  const js = JSON.stringify(cpList());
+  if (js === ((S.conf || {}).coupangSheets || '[]')) return;
+  api('saveConf', { coupangSheets: js }).then(applyData).then(() => toast('쿠팡 매출장 주소를 저장했습니다')).catch(writeFail);
+});
+$('up-sheetbox').addEventListener('change', (e) => {
+  if (e.target.id !== 'up-sheet-url' || !S.canWrite) return;
+  const url = norm(e.target.value);
+  if (!url || url === (S.conf || {}).naverSheet) return;
+  api('saveConf', { naverSheet: url }).then(applyData).then(() => toast('네이버 시트 주소를 저장했습니다')).catch(writeFail);
+});
 $('up-cpbox').addEventListener('change', async (e) => {
   if (e.target.id !== 'up-cpauto-hour' || (S.conf || {}).coupangAuto !== 'on' || !guard()) return;
   try { applyData(await api('setAutoCoupang', true, Number(e.target.value))); toast(`쿠팡 자동 출고 시각을 매일 ${e.target.value}시로 바꿨습니다`); } catch (err) { writeFail(err); }
@@ -3954,9 +3967,10 @@ document.addEventListener('scroll', (e) => { if (skuPop && Date.now() - skuPop.a
  * 새 버전이 서버에 준비되면, 하던 일이 없을 때(창·저장 중·입력 중·엑셀 반영 중이 아닐 때) 알아서 새 버전으로 다시 엽니다. */
 // 글자를 치고 있는 중인지: 글자 칸(검색칸 제외)에 커서가 있고 최근 20초 안에 키를 눌렀을 때만 (파일 고르기·목록 고르기 칸에 커서가 남아 있는 건 '입력 중' 아님)
 document.addEventListener('keydown', () => { S.lastKey = Date.now(); }, true);
+document.addEventListener('input', () => { S.lastKey = Date.now(); }, true);   // 마우스로 붙여넣기 한 것도 '입력 중'
 function idleForUpdate() {
   const a = document.activeElement, textish = a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(file|checkbox|radio|button|submit|range|color)$/i.test(a.type)));
-  const typing = textish && a.id !== 'gsearch' && Date.now() - (S.lastKey || 0) < 20000;
+  const typing = textish && a.id !== 'gsearch' && Date.now() - (S.lastKey || 0) < 60000;
   return ready() && $('modal').hidden && $('skumodal').hidden && $('pmodal').hidden && $('regmodal').hidden && $('delmodal').hidden && $('locmodal').hidden &&
     !(S.savingN > 0) && !S.up && !S.imp && !S.memoDirty && !typing && !(typeof skuPop !== 'undefined' && skuPop);
 }
