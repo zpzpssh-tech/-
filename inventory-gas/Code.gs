@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-01.15';
+const APP_VERSION = '2026-12-01.16';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -99,6 +99,22 @@ function latestVersion() {
     } else c.put('L:fresh', v, 21600);   // 최신이면 6시간 동안 다시 받지 않음 → 화면이 바로 뜸
   }
   return { running: APP_VERSION, latest: v, loader: loaderMode_() };
+}
+/** [업데이트] 버튼: GitHub의 최신 프로그램을 지금 바로 받아 둠 (로더) → 화면이 다시 열리면 새 버전 */
+function updateNow() {
+  const c = CacheService.getScriptCache();
+  c.remove('gh:ver');
+  let latest = APP_VERSION;
+  try { latest = (fetchText_('Code.gs').match(/const APP_VERSION = '([^']+)'/) || [])[1] || APP_VERSION; } catch (e) { throw new Error('GitHub에서 최신 버전을 확인하지 못했습니다: ' + (e.message || e)); }
+  if (!loaderMode_()) return { running: APP_VERSION, latest, ready: latest === APP_VERSION, loader: false };
+  if (latest !== APP_VERSION) {
+    const fresh = L_fetch(), fv = fresh && ((fresh['Code.gs'].match(/const APP_VERSION = '([^']+)'/) || [])[1] || '');
+    if (!fresh) throw new Error('최신 프로그램을 받지 못했습니다. 잠시 후 다시 눌러 주세요.');
+    L_toCache(c, fresh); c.put('L:fresh', fv, 21600); latest = fv;
+    try { L_backup(fresh, fv); } catch (e) { /* 백업 실패 무시 */ }
+  } else c.put('L:fresh', latest, 21600);
+  c.put('gh:ver', latest, 20);
+  return { running: APP_VERSION, latest, ready: true, loader: true };
 }
 function scriptApi_(method, path, body) {
   const r = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId() + path, {

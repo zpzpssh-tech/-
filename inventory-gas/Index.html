@@ -631,7 +631,7 @@ tbody tr:hover td { background: var(--sunken); }
     <div class="locs">
       <div id="locs" class="locs"></div>
       <div class="hdr-actions">
-        <button id="reload" class="sm" title="다른 사람이 기록한 내용 불러오기">새로고침</button>
+        <button id="reload" class="sm" title="최신 프로그램으로 업데이트하고 최신 내용을 불러옵니다">업데이트</button>
         <a id="sheet-link" class="small" href="#" target="_blank" rel="noopener" hidden>재고DB 시트 열기</a>
       </div>
     </div>
@@ -3512,7 +3512,21 @@ $('newwin').addEventListener('click', () => {
   const w = window.open(S.appUrl + '?view=' + S.view, '_blank');
   if (!w) toast('팝업이 막혔습니다. 주소창 오른쪽의 팝업 허용을 눌러 주세요');
 });
-$('reload').addEventListener('click', async () => { $('reload').disabled = true; await load(); $('reload').disabled = false; toast('최신 내용으로 불러왔습니다'); });
+// [업데이트]: 최신 프로그램을 받아서 새 버전이면 다시 열고, 이미 최신이면 최신 내용만 다시 불러옴
+$('reload').addEventListener('click', async () => {
+  const b = $('reload'); b.disabled = true; b.textContent = '확인 중…';
+  try {
+    const r = await apiRaw('updateNow');
+    if (r && r.latest && r.latest !== S.pageVer) {
+      if (!r.loader) { toast(`새 버전(${r.latest})이 있지만 이 방식은 자동으로 바꿀 수 없습니다. Apps Script에서 코드를 붙여 넣어 주세요.`); return; }
+      b.textContent = '업데이트 중…'; S.newVer = r.latest;
+      if (!idleForUpdate()) toast('하던 일이 끝나면 새 버전으로 다시 열립니다');
+      goNewVersion(); return;
+    }
+    await load(); toast(`이미 최신 버전입니다 (${S.pageVer || r.latest}) · 최신 내용으로 불러왔습니다`);
+  } catch (e) { writeFail(e); }
+  finally { b.disabled = false; if (b.textContent !== '업데이트 중…') b.textContent = '업데이트'; }
+});
 window.addEventListener('hashchange', route);
 
 /* ---------- 시작 ---------- */
