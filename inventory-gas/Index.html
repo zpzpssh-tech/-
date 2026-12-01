@@ -2248,10 +2248,68 @@ function readOrders(file) {
       cDate: guessCol(header, KW.date), cStatus: guessCol(header, KW.status), cClaim: guessCol(header, KW.claim), cNo: guessCol(header, KW.orderNo), cAttr: guessCol(header, KW.attr), cLoc: guessCol(header, KW.loc),
       day: daysAgo(1), day2: daysAgo(1), noCancel: true, splitN: true,
       mode: S.upMode, cur: buyCur(), fx: S.fx || '', date: today(), loc: 'hq', pick: {}, mult: {}, remember: true, dupOk: false };
+    ecSetup(S.up);
     // 날짜 범위 기본값 = 파일 안의 날짜 범위 (어제만 고정이면 여러 날 주문서를 올릴 때 매번 바꿔야 해서)
     if (S.up.cDate >= 0) { const ds = S.up.rows.map((r) => dayOf(r[S.up.cDate])).filter(Boolean).sort(); if (ds.length) { S.up.day = ds[0]; S.up.day2 = ds[ds.length - 1]; } }
     renderUpload();
   }, (msg) => { S.up = null; $('up-body').innerHTML = `<div class="banner">${msg}</div>`; });
+}
+/* ---------- 이카운트 '쇼핑몰 주문관리(주문관리진행단계)' 엑셀 ----------
+ * 품목명(ERP)으로 SKU를 찾고, 사이즈는 주문옵션에 적힌 것을 먼저 씀 (이카운트 품목 연결이 사이즈를 틀리게 잡은 경우가 있어서).
+ * 주문 열쇠 = 'EC-쇼핑몰코드-주문번호' (다른 쇼핑몰과 번호가 겹쳐도 안전) · 출고완료(강제출고완료 포함)만 · 본사창고에서 뺌 */
+const EC_SKIP_MALL = /네이버|스마트\s*스토어|쿠팡/;   // 이 프로그램이 따로 빼는 곳 → 두 번 빠지지 않게 제외
+function ecSetup(u) {
+  const h = u.header.map((x) => norm(x)), ci = (k) => h.indexOf(k);
+  if (ci('품목명(ERP)') < 0 || ci('쇼핑몰명') < 0) return;
+  const cCode = ci('쇼핑몰코드'), cNo = ci('주문번호'), cMallNm = ci('쇼핑몰명');
+  u.rows = u.rows.filter((r) => norm(r[cNo]));
+  u.rows.forEach((r) => r.push('EC-' + (norm(r[cCode]) || norm(r[cMallNm])) + '-' + norm(r[cNo])));
+  u.header.push('이카운트 주문키');
+  Object.assign(u, { ecount: true, source: '이카운트 쇼핑몰 주문', cName: ci('품목명(ERP)'), cOpt: ci('주문옵션'), cQty: ci('수량'), cDate: ci('주문일자'), cStatus: ci('주문상태'), cClaim: -1, cAttr: -1, cLoc: -1, cMall: cMallNm, cNo: u.header.length - 1, loc: 'hq', noCancel: true });
+}
+const EC_SIZE = /(?<![A-Za-z])(XXL|XL|L|M|S)(?![A-Za-z])/;
+const ecSize = (t) => (String(t || '').match(EC_SIZE) || [])[1] || '';
+const EC_COL = [['블랙', 'BK'], ['검정', 'BK'], ['레드', 'RD'], ['블루', 'BL'], ['화이트', 'WH'], ['아이보리', 'IV'], ['그레이', 'GY'], ['회색', 'GY'], ['핑크', 'PK'], ['스킨', 'SK']];
+const ecCol = (t) => (EC_COL.find(([w]) => String(t).includes(w)) || [])[1] || '';
+const ecTwo = (n) => (/양쪽|양팔|양손|2\s*p/i.test(n) ? 2 : 1);   // 한쪽 단위 상품: 양쪽(2p) = 2개
+const ecNum = (n, w) => Number((String(n).match(new RegExp('(\\d+)\\s*' + w)) || [])[1]) || 1;
+const ecSide = (t, base) => (/양쪽|좌우|양손|set/i.test(t) ? `${base}-LT+${base}-RT` : /오른/.test(t) ? base + '-RT' : /왼/.test(t) ? base + '-LT' : '');
+// [품목명(ERP)에 이것이 있으면, (품목명, 옵션, 사이즈) → [SKU, 배수]]. 배수 = 주문 1개에 나가는 재고 수 (상품 '세는 단위' 기준)
+const EC_RULES = [
+  [/실리콘\s*손목/, () => ['__skip', 1]],
+  [/TFCC|일자형/i, (n) => [/2\s*p/i.test(n) ? 'WR01-2P' : 'WR01-1P', 1]],
+  [/쫀쫀\s*손목|스트랩\s*손목/, (n) => ['WR02-' + (ecCol(n) || 'BK'), 1]],          // 2p 1세트 = 재고 1
+  [/꽉쪼아\s*손목/, (n, o) => { const t = n + ' ' + o; return [/양손/.test(t) ? 'WR07-LH+WR07-RH' : /오른/.test(t) ? 'WR07-RH' : /왼/.test(t) ? 'WR07-LH' : '', 1]; }],
+  [/쫀쫀\s*엘보/, (n) => ['EL03', ecTwo(n)]],
+  [/일자\s*엘보/, (n) => ['EL01-' + (ecCol(n) || 'BK'), ecTwo(n)]],
+  [/슬개/, (n) => ['KN01-' + (ecCol(n) || 'BK'), ecTwo(n)]],
+  [/자바라\s*무릎/, (n) => ['KN02', ecTwo(n)]],
+  [/베나\s*니\s*슬리브/, (n, o, z) => ['KN05-' + z, ecTwo(n)]],
+  [/코지\s*무릎/, (n, o, z) => ['KN08-' + z, 1]],                                  // 1쌍 = 재고 1
+  [/4세대\s*영자/, (n, o, z) => ['KN03-' + (ecCol(n + o) === 'WH' ? 'WH' : 'BK') + '-' + z, ecTwo(n)]],
+  [/8세대\s*영자/, (n, o, z) => ['KN04-' + z, ecTwo(n)]],
+  [/영자\s*무릎/, (n, o, z) => [ecSide(n + ' ' + o, `KN13-${ecCol(n + o) === 'IV' ? 'IV' : 'BK'}-${z}`), 1]],
+  [/테이핑\s*발목/, (n, o, z) => [ecSide(n + ' ' + o, 'AN01-' + z), 1]],
+  [/아치\s*패드/, (n, o) => ['AN04-' + (ecCol(n + o) === 'BK' ? 'BK' : 'SK'), ecNum(n, '쌍')]],   // 1쌍 = 재고 1
+  [/아치\s*깔창|아치업/, (n, o, z) => ['AN05-' + z, ecNum(n, '세트')]],
+  [/바른요/, (n, o, z) => ['WA01-' + z, 1]],
+  [/중급\s*허리/, (n, o, z) => ['WA03-' + z, 1]],
+  [/검정\s*허리|디스크\s*블랙/, (n, o, z) => ['WA05-' + z, 1]],
+  [/원\s*와이어/, (n, o, z) => ['WA06-' + z, 1]],
+  [/더나은\s*허리/, (n, o, z) => ['WA02-' + z, 1]],
+  [/올바른\s*허리/, (n, o, z) => ['WA04-' + z, 1]],
+  [/자가\s*발열|발열\s*허리/, (n, o, z) => ['WA11-' + z, 1]],
+  [/힐링\s*허그/, () => ['WA07', 1]],
+];
+function ecMatch(name, opt) {
+  const n = norm(name), o = norm(opt), rule = EC_RULES.find(([re]) => re.test(n));
+  if (!rule) return null;
+  const zo = ecSize(o), zn = ecSize(n);
+  for (const z of [zo, zn]) {
+    const [sku, mult] = rule[1](n, o, z) || [];
+    if (sku && skuOk(sku) && (z || !/-$/.test(sku))) return { sku, mult, memo: '배수고정 (이카운트 품목명)', note: z === zo && zn && zo !== zn ? `옵션 사이즈 ${zo}로 뺌 (품목명(ERP)은 ${zn})` : '' };
+  }
+  return null;
 }
 // 날짜 글자 → YYYY-MM-DD (2026.11.18 14:22 / 2026-11-18 / 11/18/26 모두)
 function dayOf(v) {
@@ -2270,6 +2328,10 @@ function upRows() {
     let rowDay = '';
     if (filt && u.cDate >= 0) { const d = dayOf(r[u.cDate]); if (!d) { st.noDate++; continue; } const to = u.day2 || u.day; if (d < u.day || d > to) { st.otherDay++; continue; } rowDay = d; }
     if (filt && u.noCancel && /취소|반품|교환|환불/.test(`${u.cStatus >= 0 ? r[u.cStatus] : ''} ${u.cClaim >= 0 ? r[u.cClaim] : ''}`)) { st.cancel++; continue; }
+    if (filt && u.ecount) {
+      if (u.cMall >= 0 && EC_SKIP_MALL.test(norm(r[u.cMall]))) { st.otherMall = (st.otherMall || 0) + 1; continue; }
+      if (u.cStatus >= 0 && !/출고\s*완료/.test(norm(r[u.cStatus]))) { st.notShip = (st.notShip || 0) + 1; continue; }
+    }
     const no = u.cNo >= 0 ? norm(r[u.cNo]) : '';
     if (filt && no && S.orderDone.has(no)) { st.done++; continue; }
     // 위치 칸이 있으면 그 줄은 그 창고에서 (예: 쿠팡 그로스 = 쿠팡 휴책/유큐어), 없으면 N배송 → 파스토 · 나머지 → 고른 창고
@@ -2308,10 +2370,10 @@ function lrPairs() {
   return out.sort((a, b) => a.v.localeCompare(b.v));
 }
 const skuText = (v) => skuParts(v).length > 1 ? skuParts(v).join(' + ') : v;
-function matchRule(name, opt) {
+function matchRule(name, opt, mineOnly) {
   const n = norm(name).toLowerCase(), o = norm(opt).toLowerCase();
   const hit = (r) => skuOk(r.sku) && (r.name || r.opt) && words(r.name).every((w) => n.includes(w)) && words(r.opt).every((w) => o.includes(w));
-  const mine = S.rules.find(hit); if (mine) return mine;
+  const mine = S.rules.find(hit); if (mine || mineOnly) return mine || null;
   // 내 규칙에 없으면 프로그램에 들어 있는 기본 네이버 규칙으로 (배수는 적힌 그대로)
   const b = (S.baseRules || []).find((r) => hit({ sku: r[2], name: r[0], opt: r[1] }));
   return b ? { sku: b[2], mult: b[3], memo: '배수고정 (기본 규칙)', base: true } : null;
@@ -2335,14 +2397,14 @@ function upResolve(e) {
   const u = S.up, mapped = S.maps.get(hash(e.key));
   // 엑셀에 SKU 코드(예: BK-004-BK)가 그대로 적혀 있으면 바로 연결
   const codeHit = !mapped ? (`${e.name} ${e.opt}`.toUpperCase().match(/[A-Z0-9][A-Z0-9_\-.]*/g) || []).find((t) => S.skus.has(t)) : null;
-  const rule = !mapped ? (codeHit ? { sku: codeHit, mult: 1 } : matchRule(e.name, e.opt)) : null;
+  const rule = !mapped ? (codeHit ? { sku: codeHit, mult: 1 } : (u.ecount && (matchRule(e.name, e.opt, true) || ecMatch(e.name, e.opt))) || matchRule(e.name, e.opt)) : null;
   const guess = packMult(e.name, e.opt);   // 한쪽 1개 · 1쌍 2개
   const base = mapped || (rule ? { sku: rule.sku, mult: ruleMult(rule, guess) } : null);
   const sku = u.pick[e.key] ?? (base ? base.sku : '');
   // 직접 고른 SKU가 양쪽 묶음이면, '양쪽' 글자로 짐작한 2개를 왼·오 1개씩으로 나눔
   const n = skuParts(sku).length, auto = base && base.sku === sku ? base.mult : n > 1 ? Math.max(1, Math.round(guess / n)) : base && !u.pick[e.key] ? base.mult : guess;
   const mult = u.mult[e.key] ?? auto;
-  return { sku, mult: Number(mult) || 1, known: !!mapped && u.pick[e.key] === undefined, rule: !!rule && u.pick[e.key] === undefined };
+  return { sku, mult: Number(mult) || 1, known: !!mapped && u.pick[e.key] === undefined, rule: !!rule && u.pick[e.key] === undefined, note: rule && rule.note && u.pick[e.key] === undefined && rule.sku === sku ? rule.note : '' };
 }
 function upSummary() {
   const u = S.up, groups = upGroups();
@@ -2365,10 +2427,10 @@ function updateUpload() {
   });
   const sb = $('up-stats');
   if (sb) {
-    const st = u.stats || {}, used = st.total - (st.otherDay || 0) - (st.cancel || 0) - (st.done || 0) - (st.noDate || 0);
+    const st = u.stats || {}, used = st.total - (st.otherDay || 0) - (st.cancel || 0) - (st.done || 0) - (st.noDate || 0) - (st.otherMall || 0) - (st.notShip || 0);
     const fa = m.groups.reduce((x, e) => x + ((e.locQty || {}).fassto || 0), 0);
     sb.innerHTML = u.cDate >= 0
-      ? `${u.source ? `<b>${esc(u.source)}</b> · ` : ''}주문 ${fmt(st.total)}줄 중 ` + (used ? `<b>${rangeLabel(u)} ${/주문|결제/.test(u.header[u.cDate] || '') ? '주문' : '발송'} ${fmt(used)}줄</b>만 뺍니다 (날짜별로 기록)` : `<b>${rangeLabel(u)}에 새로 뺄 주문이 없습니다</b>`) + (st.otherDay ? ` · 다른 날 ${fmt(st.otherDay)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '') + (st.done ? ` · <b>이미 뺀 주문 ${fmt(st.done)}줄 제외</b>` : '') + (st.noDate ? ` · 발송일 없음(미발송) ${fmt(st.noDate)}줄 제외` : '') + (fa ? ` · N배송 ${fmt(fa)}개는 파스토에서` : '')
+      ? `${u.source ? `<b>${esc(u.source)}</b> · ` : ''}주문 ${fmt(st.total)}줄 중 ` + (used ? `<b>${rangeLabel(u)} ${/주문|결제/.test(u.header[u.cDate] || '') ? '주문' : '발송'} ${fmt(used)}줄</b>만 뺍니다 (날짜별로 기록)` : `<b>${rangeLabel(u)}에 새로 뺄 주문이 없습니다</b>`) + (st.otherDay ? ` · 다른 날 ${fmt(st.otherDay)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '') + (st.done ? ` · <b>이미 뺀 주문 ${fmt(st.done)}줄 제외</b>` : '') + (st.noDate ? ` · 발송일 없음(미발송) ${fmt(st.noDate)}줄 제외` : '') + (st.notShip ? ` · 아직 출고완료 아닌 ${fmt(st.notShip)}줄 제외` : '') + (st.otherMall ? ` · 네이버·쿠팡 ${fmt(st.otherMall)}줄 제외 (따로 빠짐)` : '') + (fa ? ` · N배송 ${fmt(fa)}개는 파스토에서` : '')
       : `발송일 열을 찾지 못해 <b>모든 줄</b>을 뺍니다` + (st.done ? ` · 이미 뺀 주문 ${fmt(st.done)}줄 제외` : '') + (st.cancel ? ` · 취소·반품 ${fmt(st.cancel)}줄 제외` : '');
   }
   $('up-unres').innerHTML = m.unresolved ? `<b style="color:var(--bad)">아직 연결 안 된 ${m.unresolved}종류</b>의 SKU를 골라 주세요.` : '모두 연결됐습니다.';
@@ -2410,7 +2472,7 @@ function renderUpload() {
       ${groups.map((e) => { const r = upResolve(e); return `<tr>
         <td class="wrapcell">${esc(e.name)}${e.opt ? `<br><span class="muted small">${esc(e.opt)}</span>` : ''}</td>
         <td class="n">${fmt(e.qty)}</td>
-        <td><select data-pick="${esc(e.key)}" style="max-width:300px">${skuOpts(r.sku)}</select>${r.known ? ' <span class="pill ok">자동</span>' : r.rule ? ' <span class="pill ok" title="매칭 규칙으로 연결">규칙</span>' : ''}</td>
+        <td><select data-pick="${esc(e.key)}" style="max-width:300px">${skuOpts(r.sku)}</select>${r.known ? ' <span class="pill ok">자동</span>' : r.rule ? ' <span class="pill ok" title="매칭 규칙으로 연결">규칙</span>' : ''}${r.note ? `<div class="small" style="color:var(--warn)">${esc(r.note)}</div>` : ''}</td>
         <td class="n"><input type="number" min="1" style="width:64px" data-mult="${esc(e.key)}" value="${r.mult}"></td>
         <td class="n" data-cut="${esc(e.key)}"></td>
       </tr>`; }).join('')}
