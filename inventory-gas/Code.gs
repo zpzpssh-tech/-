@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-01.14';
+const APP_VERSION = '2026-12-01.15';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -88,7 +88,16 @@ function latestVersion() {
     try { v = (fetchText_('Code.gs').match(/const APP_VERSION = '([^']+)'/) || [])[1] || APP_VERSION; } catch (e) { v = APP_VERSION; }
     c.put('gh:ver', v, 20);   // 20초만 기억 → 새 버전을 거의 바로 알아챔
   }
-  if (loaderMode_() && v !== APP_VERSION) c.remove('L:fresh');
+  if (loaderMode_()) {
+    // 로더: 화면을 열 때(doGet) GitHub에서 받느라 느려지지 않도록, 새 버전은 여기(뒤에서 30초마다 묻는 길)에서 미리 받아 기억해 둠
+    if (v !== APP_VERSION) {
+      try {
+        const fresh = typeof L_fetch === 'function' ? L_fetch() : null, fv = fresh && ((fresh['Code.gs'].match(/const APP_VERSION = '([^']+)'/) || [])[1] || '');
+        if (fresh && fv === v) { L_toCache(c, fresh); c.put('L:fresh', v, 21600); try { L_backup(fresh, v); } catch (e) { /* 백업 실패 무시 */ } }
+        else c.remove('L:fresh');
+      } catch (e) { c.remove('L:fresh'); }
+    } else c.put('L:fresh', v, 21600);   // 최신이면 6시간 동안 다시 받지 않음 → 화면이 바로 뜸
+  }
   return { running: APP_VERSION, latest: v, loader: loaderMode_() };
 }
 function scriptApi_(method, path, body) {
@@ -300,14 +309,21 @@ function rpc(fn, args) {
   if (typeof f !== 'function') throw new Error('알 수 없는 기능: ' + fn);
   return f.apply(null, args || []);
 }
+/** 한 번만 하는 정리(상품 합치기·나누기 등). 다 끝나면 MAINT_VER를 적어 두고, 다음부터는 속성 하나만 보고 바로 넘어감 (화면이 빨리 뜨게).
+ * 새 정리 작업을 추가하면 MAINT_VER 값을 바꿀 것 */
+const MAINT_VER = '2026-12-01b';
+function maintain_() {
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty('MAINT_VER') === MAINT_VER) return;
+  let ok = true;
+  [mergeSkus_, splitSkus_, splitPackSkus_, hqPackFix_, packResidue_].forEach((f) => { try { f(); } catch (e) { ok = false; } });
+  try { ['EC_COM', 'EC_USER', 'EC_KEY', 'EC_TEST'].forEach((k) => { if (P.getProperty(k) !== null) P.deleteProperty(k); }); } catch (e) { /* 이카운트 자동 연동 없앰 → 저장해 둔 키 지움 */ }
+  if (ok) P.setProperty('MAINT_VER', MAINT_VER);
+}
+/** 화면이 뜬 뒤에 뒤에서 하는 정리 (화면 여는 속도에 영향 없게) */
+function bgMaintain() { try { pruneOrphanMarks_(); } catch (e) { /* 무시 */ } return true; }
 function doGet() {
-  try { mergeSkus_(); } catch (e) { /* 합치기 실패해도 화면은 열림 (다음에 다시 시도) */ }
-  try { splitSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 (다음에 다시 시도) */ }
-  try { splitPackSkus_(); } catch (e) { /* 나누기 실패해도 화면은 열림 */ }
-  try { hqPackFix_(); } catch (e) { /* 실패해도 화면은 열림 (다음에 다시 시도) */ }
-  try { packResidue_(); } catch (e) { /* 실패해도 화면은 열림 (다음에 다시 시도) */ }
-  try { const P = PropertiesService.getScriptProperties(); ['EC_COM', 'EC_USER', 'EC_KEY', 'EC_TEST'].forEach((k) => { if (P.getProperty(k) !== null) P.deleteProperty(k); }); } catch (e) { /* 이카운트 자동 연동 없앰 → 저장해 둔 키 지움 */ }
-  try { pruneOrphanMarks_(); } catch (e) { /* 정리 실패해도 화면은 열림 */ }
+  try { maintain_(); } catch (e) { /* 정리 실패해도 화면은 열림 (다음에 다시 시도) */ }
   return (loaderMode_() ? HtmlService.createHtmlOutput(L_html()) : HtmlService.createHtmlOutputFromFile('Index'))
     .setTitle('올투게더나우 재고관리')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');

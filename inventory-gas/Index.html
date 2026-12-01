@@ -4148,6 +4148,7 @@ setInterval(watchVersion, 30000);
 window.__ver = { check: watchVersion, go: goNewVersion, state: () => ({ pageVer: S.pageVer, newVer: S.newVer }) };   // 시험용
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') watchVersion(); });
 setTimeout(watchVersion, 8000);
+setTimeout(() => { if (S.canWrite) apiRaw('bgMaintain').catch(() => {}); }, 20000);   // 화면이 뜬 뒤 뒤에서 정리
 try { const j = localStorage.getItem('inv-just-upd'); if (j) { localStorage.removeItem('inv-just-upd'); setTimeout(() => toast(`새 버전(${j})으로 바뀌었습니다`), 1500); } } catch (e) { /* 무시 */ }
 
 })();
