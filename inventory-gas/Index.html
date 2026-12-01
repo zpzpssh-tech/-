@@ -723,7 +723,10 @@ tbody tr:hover td { background: var(--sunken); }
       </div>
       <div class="banner info" id="up-ecbox" style="display:grid;gap:8px">
         <b>이카운트 ERP 자동 연동 <span class="pill mute" id="ec-state">확인 중…</span></b>
-        <span class="small">이카운트 <b>Self-Customizing → 정보관리 → API 인증키발급</b>에서 받은 키를 넣으세요. 키는 구글 안(스크립트 속성)에만 저장되고 화면·시트에는 다시 보이지 않습니다. 지금은 엑셀(주문관리진행단계)을 올리면 자동으로 빠지고, 여기서 연결이 확인되면 엑셀 없이 자동으로 가져오게 바꿉니다.</span>
+        <span class="small">이카운트는 <b>등록한 IP에서만</b> 접속을 허용해서, <b>사무실 PC 연결 프로그램</b>이 1시간마다 이카운트에 접속하고 결과를 구글 드라이브 <b>ATGN 폴더</b>에 남기면 이 프로그램이 읽습니다. 키는 그 PC에만 저장됩니다. 그 전까지는 엑셀(주문관리진행단계)을 아래에 올리면 자동으로 빠집니다.</span>
+        <div class="row" style="align-items:center"><b class="small">사무실 PC 연결 프로그램</b><button class="sm" id="ec-drop">결과 새로 보기</button><span class="small grow" id="ec-dropstate"></span></div>
+        <div id="ec-dropout"></div>
+        <details class="small"><summary>구글에서 바로 연결해 보기 (IP 제한 때문에 보통 안 됨)</summary>
         <div class="row">
           <label class="f">회사코드<input id="ec-com" style="width:110px" autocomplete="off"></label>
           <label class="f">사용자 ID<input id="ec-user" style="width:130px" autocomplete="off"></label>
@@ -733,7 +736,7 @@ tbody tr:hover td { background: var(--sunken); }
           <button class="primary" id="ec-try">연결 테스트</button>
         </div>
         <details class="small"><summary>API 경로 직접 넣어 보기 (이카운트 API 목록에 판매·주문 조회가 있으면)</summary><div class="row" style="margin-top:6px"><label class="f grow">경로 (예: Sale/GetListSale)<input id="ec-extra" autocomplete="off"></label></div></details>
-        <div id="ec-out"></div>
+        <div id="ec-out"></div></details>
       </div>
       <div class="row"><label class="f grow">또는 엑셀 파일<input type="file" id="up-file" accept=".xlsx,.xls,.csv"></label></div>
       <div id="up-body"></div>
@@ -3174,8 +3177,23 @@ $('up-cpbox').addEventListener('click', async (e) => {
   }
 });
 /* ---------- 이카운트 연결 ---------- */
+function ecProbeTable(list) {
+  return `<div class="tablebox fit"><table><thead><tr><th>가져오기</th><th>결과</th><th>칸 이름 (값은 안 보임)</th></tr></thead><tbody>` +
+    (list || []).map((x) => `<tr><td>${esc(x.label)}<div class="muted small">${esc(x.path)}</div></td><td>${x.error ? `<span style="color:var(--bad)">안 됨</span><div class="small muted">${esc(x.error)}</div>` : `<span style="color:var(--ok)">됨</span> · ${x.count == null ? '-' : fmt(x.count) + '건'}`}</td><td class="small muted">${esc((x.fields || []).join(', '))}</td></tr>`).join('') + '</tbody></table></div>';
+}
+async function ecLoadDrop() {
+  const st = $('ec-dropstate'), out = $('ec-dropout'); st.textContent = '확인 중…';
+  try {
+    const d = await apiRaw('ecountDrop');
+    if (!d) { st.innerHTML = '아직 결과가 없어요. 사무실 PC에 <b>이카운트 연결 프로그램</b>을 설치해 주세요.'; out.innerHTML = ''; return; }
+    if (d.error && !d.at) { st.textContent = d.error; return; }
+    st.innerHTML = `마지막 접속 <b>${esc(d.at || d.fileAt || '')}</b> · PC ${esc(d.pc || '')} · IP ${esc(d.ip || '?')} · ${d.test ? '테스트 키' : '실제 키'}`;
+    out.innerHTML = d.ok ? `<p class="small" style="margin:4px 0"><b style="color:var(--ok)">✓ 로그인 성공</b> (서버 ${esc(d.zone || '')})</p>` + ecProbeTable(d.probe)
+      : `<div class="banner" style="margin:0">${esc(d.error || '접속 실패')}${/IP/i.test(d.error || '') ? `<br><b>이카운트 → ERP → API인증키발급 → IP등록</b>에 <b>${esc(d.ip || '')}</b>를 등록하면 1시간 안에 자동으로 다시 시도합니다.` : ''}</div>`;
+  } catch (e) { st.textContent = '결과를 읽지 못했습니다: ' + ((e && e.message) || e); }
+}
 async function ecLoadState() {
-  if (S.ecLoaded) return; S.ecLoaded = true;
+  if (S.ecLoaded) return; S.ecLoaded = true; ecLoadDrop();
   try { ecShowState(await apiRaw('ecountStatus')); } catch (e) { $('ec-state').textContent = '확인 못 함'; S.ecLoaded = false; }
 }
 function ecShowState(st) {
@@ -3184,6 +3202,7 @@ function ecShowState(st) {
   if (!$('ec-com').value) $('ec-com').value = st.com || ''; if (!$('ec-user').value) $('ec-user').value = st.user || ''; $('ec-test').checked = !!st.test;
 }
 $('up-ecbox').addEventListener('click', async (e) => {
+  if (e.target.id === 'ec-drop') { ecLoadDrop(); return; }
   const id = e.target.id; if (id !== 'ec-save' && id !== 'ec-try') return;
   if (!guard()) return;
   const b = e.target; b.disabled = true; const t0 = b.textContent; b.textContent = id === 'ec-save' ? '저장 중…' : '확인 중…';
@@ -3192,8 +3211,7 @@ $('up-ecbox').addEventListener('click', async (e) => {
     if (id === 'ec-save' || key || !(S.ec && S.ec.hasKey)) { ecShowState(await apiRaw('saveEcountConf', $('ec-com').value, $('ec-user').value, key, $('ec-test').checked)); $('ec-key').value = ''; if (id === 'ec-save') toast('이카운트 연결 정보를 저장했습니다'); }
     if (id === 'ec-try') {
       const r = await apiRaw('ecountTest', $('ec-extra').value);
-      $('ec-out').innerHTML = `<p class="small" style="margin:4px 0"><b style="color:var(--ok)">✓ 로그인 성공</b> (서버 ${esc(r.zone)} · ${r.test ? '테스트' : '실제'})</p><div class="tablebox fit"><table><thead><tr><th>가져오기</th><th>결과</th><th>칸 이름 (값은 안 보임)</th></tr></thead><tbody>` +
-        r.results.map((x) => `<tr><td>${esc(x.label)}<div class="muted small">${esc(x.path)}</div></td><td>${x.error ? `<span style="color:var(--bad)">안 됨</span><div class="small muted">${esc(x.error)}</div>` : `<span style="color:var(--ok)">됨</span> · ${x.count == null ? '-' : fmt(x.count) + '건'}`}</td><td class="small muted">${esc((x.fields || []).join(', '))}</td></tr>`).join('') + '</tbody></table></div>' +
+      $('ec-out').innerHTML = `<p class="small" style="margin:4px 0"><b style="color:var(--ok)">✓ 로그인 성공</b> (서버 ${esc(r.zone)} · ${r.test ? '테스트' : '실제'})</p>` + ecProbeTable(r.results) +
         '<p class="small muted" style="margin:4px 0 0">이 표를 캡처해서 보내 주시면 자동 연동을 맞춰 만들겠습니다.</p>';
     }
   } catch (err) { $('ec-out').innerHTML = `<div class="banner" style="margin:0">${esc((err && err.message) || err)}</div>`; }
