@@ -7,7 +7,7 @@
  */
 (function () {
   'use strict';
-  const CFG = window.APP_CONFIG || {};
+  const CFG = window.APP_CONFIG || {}, BUILD = window.APP_BUILD || {};   // APP_BUILD: 배포할 때 구글판 Code.gs에서 뽑은 버전·기본 규칙·이름표 (한 곳만 고치면 둘 다 맞음)
   const sb = window.supabase && CFG.supabaseUrl ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
   const CODE_RE = /^[A-Z0-9][A-Z0-9_\-.]{0,39}$/;
   const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
@@ -25,7 +25,7 @@
     return s.trim().toLowerCase();
   }
 
-  let ME = '', ROLE = null, LITE = false;
+  let ME = '', ROLE = null, LITE = false, FASTMODE = false;
 
   function need() { if (!sb) throw new Error('데이터베이스 설정(SUPABASE_URL)이 없습니다. Vercel 환경 변수를 확인해 주세요.'); }
   function canWrite() { if (ROLE !== 'owner' && ROLE !== 'staff') throw new Error('보기 전용 권한이라 기록할 수 없습니다 (permission)'); }
@@ -66,37 +66,53 @@
     const [skus, partners, moves, maps, uploads, rules, memoRows, conf, quotes, orders, photos] = await Promise.all([
       all('skus', '*', 'code'), all('partners', '*', 'name'), all('moves', '*', 'at'), all('maps', '*'), all('uploads', '*', 'at'), all('rules', '*', 'updated_at'),
       q(sb.from('memo').select('*').limit(1)), all('conf', 'key,value'), all('quotes', '*', 'at'),
-      all('orders_done', 'order_key,day', 'at'), LITE ? Promise.resolve(null) : all('photos', 'key,name,data'),
+      all('orders_done', 'order_key,day,batch', 'at'), LITE ? Promise.resolve(null) : all('photos', 'key,name,data'),
     ]);
     const d = {
       skus: skus.map((s) => ({ code: s.code, name: s.name, part: s.part, option: s.option, safety: num(s.safety), lead: num(s.lead) || 50, active: s.active !== false, cost: num(s.cost), retail: num(s.retail), wholesale: num(s.wholesale), costUsd: num(s.cost_usd) })),
       partners: partners.map((p) => ({ name: p.name, basis: p.basis || '직접입력', memo: p.memo || '' })),
       moves: moves.map((m) => ({ id: m.id, date: m.date, type: m.type, loc: m.loc, sku: m.sku, qty: num(m.qty), memo: m.memo, batch: m.batch || m.id, batchLabel: m.batch_label, at: m.at, by: m.by, partner: m.partner, price: num(m.price), usd: num(m.usd), fx: num(m.fx) })),
       maps: maps.map((m) => ({ id: m.id, key: m.key, sku: m.sku, mult: num(m.mult) || 1 })),
-      uploads: uploads.map((u) => ({ sig: u.sig, file: u.file, units: num(u.units), at: u.at })),
+      uploads: uploads.map((u) => ({ sig: u.sig, file: u.file, units: num(u.units), at: u.at, batch: u.batch || '' })),
       rules: rules.map((r) => ({ id: r.id, name: r.name, opt: r.opt, sku: String(r.sku).toUpperCase(), mult: num(r.mult) || 1, memo: r.memo })),
       memo: memoRows[0] ? { text: memoRows[0].text, at: memoRows[0].at, by: memoRows[0].by } : { text: '', at: '', by: '' },
       conf: Object.fromEntries(conf.map((c) => [c.key, c.value])),
       quotes: quotes.map((x) => ({ no: x.no, date: x.date, to: x.to_name, total: num(x.total), body: typeof x.body === 'string' ? x.body : JSON.stringify(x.body || {}), by: x.by, at: x.at })),
-      orderDone: orders.slice(-20000).map((o) => o.order_key),
-      orderDays: orders.reduce((a, o) => { if (o.day) a[o.day] = (a[o.day] || 0) + 1; return a; }, {}),
-      me: ME, role: ROLE, canWrite: ROLE === 'owner' || ROLE === 'staff', sheetUrl: '', appUrl: location.origin,
+      me: ME, role: ROLE, canWrite: ROLE === 'owner' || ROLE === 'staff', sheetUrl: '', appUrl: location.origin + location.pathname,
+      baseRules: BUILD.baseRules || [], appVersion: BUILD.version || '',
     };
+    // 기록 묶음이 지워진 '이미 뺀 주문' 표시는 무시 (지운 주문은 바로 다시 올릴 수 있게)
+    const liveB = new Set(d.moves.map((m) => m.batch).filter(Boolean)), live = orders.slice(-20000).filter((o) => !o.batch || liveB.has(o.batch));
+    d.orderDone = live.map((o) => o.order_key);
+    d.orderDays = live.reduce((a, o) => { if (o.day) a[o.day] = (a[o.day] || 0) + 1; return a; }, {});
+    d.orderBatch = {}; live.forEach((o) => { if (o.batch) d.orderBatch[o.order_key] = o.batch; });
     if (photos) { d.photos = {}; d.photoNames = {}; photos.forEach((p) => { d.photos[p.key] = p.data; d.photoNames[p.key] = p.name; }); }
     return d;
   }
   // 저장 뒤에는 사진을 빼고 다시 읽음 (빠르게)
-  async function lite(fn) { LITE = true; try { await fn(); return await getData(); } finally { LITE = false; } }
+  async function lite(fn) { LITE = true; try { await fn(); return FASTMODE ? { fast: true } : await getData(); } finally { LITE = false; } }
 
   /* ---------- 쓰기 ---------- */
-  function moveRows(list, label) {
-    const batch = newId(), at = nowIso();
-    return list.map((m) => ({ id: newId(), date: m.date, type: m.type, loc: m.loc, sku: m.sku, qty: Number(m.qty), memo: m.memo || '', batch, batch_label: label || '', partner: m.partner || '', price: Number(m.price) || 0, usd: Number(m.usd) || 0, fx: Number(m.fx) || 0, at, by: ME }));
+  // 본사창고는 낱개(1p)로만 셈: 본사에서 나가는 2p 세트는 1p 2개로 (구글판 hqPack_와 같은 규칙)
+  const HQ_AS = { 'WR01-2P': ['WR01-1P', 2] };
+  const hqAs = (sku) => { sku = String(sku || '').toUpperCase(); return HQ_AS[sku] || (/-2P$/.test(sku) ? [sku.replace(/-2P$/, '-1P'), 2] : null); };
+  function hqPack(m) {
+    const a = m && m.loc === 'hq' && m.type !== 'adjust' && hqAs(m.sku);
+    if (!a) return m;
+    return Object.assign({}, m, { sku: a[0], qty: Number(m.qty) * a[1], price: Number(m.price) ? Number(m.price) / a[1] : m.price, usd: Number(m.usd) ? Number(m.usd) / a[1] : m.usd,
+      memo: ((m.memo ? m.memo + ' · ' : '') + m.sku + ' ' + Math.abs(Number(m.qty)) + '세트 → ' + a[0] + ' ' + Math.abs(Number(m.qty) * a[1]) + '개 (본사는 1p로 셈)').slice(0, 300) });
   }
+  function moveRows(list, label) {
+    const given = (list.find((m) => m && m.batch) || {}).batch, batch = given ? String(given).slice(0, 40) : newId(), at = nowIso();
+    return list.map(hqPack).map((m) => ({ id: m.id ? String(m.id).slice(0, 40) : newId(), date: m.date, type: m.type, loc: m.loc, sku: m.sku, qty: Number(m.qty), memo: m.memo || '', batch, batch_label: label || '', partner: m.partner || '', price: Number(m.price) || 0, usd: Number(m.usd) || 0, fx: Number(m.fx) || 0, at, by: ME }));
+  }
+  const toClient = (r) => ({ id: r.id, date: r.date, type: r.type, loc: r.loc, sku: r.sku, qty: num(r.qty), memo: r.memo, batch: r.batch, batchLabel: r.batch_label, at: r.at, by: r.by, partner: r.partner, price: num(r.price), usd: num(r.usd), fx: num(r.fx) });
   const API = {
     getData,
     addMoves: (list, label) => lite(async () => { canWrite(); await q(sb.from('moves').insert(moveRows(list, label))); }),
-    deleteBatch: (batch) => lite(async () => { canWrite(); await q(sb.from('moves').delete().or(`batch.eq.${batch},id.eq.${batch}`)); }),
+    // 빠른 저장: 기록만 넣고 방금 넣은 줄만 돌려줌
+    addMovesFast: async (list, label) => { canWrite(); const rows = moveRows(list, label); await q(sb.from('moves').insert(rows)); return { ok: true, moves: rows.map(toClient) }; },
+    deleteBatch: (batch) => lite(async () => { canWrite(); await q(sb.rpc('delete_batch', { p_batch: batch })); }),
     saveSkus: (list) => lite(async () => {
       canWrite();
       const have = new Set((await all('skus', 'code')).map((s) => s.code));
@@ -190,9 +206,10 @@
     applyUpload: (list, newMaps, sig, file, label, orderNos, orderDay) => lite(async () => {
       canWrite();
       const moves = moveRows(list, label || '주문서 차감');
-      const orders = (orderNos || []).map((n) => (typeof n === 'object' ? { no: n.no, day: n.day || orderDay || '', file } : { no: n, day: orderDay || '', file }));
+      const batch = moves.length ? moves[0].batch : newId();
+      const orders = (orderNos || []).map((n) => (typeof n === 'object' ? { no: n.no, day: n.day || orderDay || '', file, batch } : { no: n, day: orderDay || '', file, batch }));
       const units = list.filter((m) => m.loc !== 'pending').reduce((a, m) => a + Math.abs(Number(m.qty)), 0);
-      await q(sb.rpc('apply_upload', { p_moves: moves, p_maps: (newMaps || []).map((m) => ({ id: m.id, key: m.key, sku: m.sku, mult: Math.max(1, num(m.mult) || 1) })), p_orders: orders, p_upload: { sig: sig || newId(), file: file || '', units, by: ME } }));
+      await q(sb.rpc('apply_upload', { p_moves: moves, p_maps: (newMaps || []).map((m) => ({ id: m.id, key: m.key, sku: m.sku, mult: Math.max(1, num(m.mult) || 1) })), p_orders: orders, p_upload: { sig: sig || newId(), file: file || '', units, by: ME, batch } }));
     }),
     savePhoto: async (key, name, data) => {
       canWrite();
@@ -214,17 +231,36 @@
       const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
       return url;
     },
-    // 아래 기능은 다음 단계(네이버 연결)에서 새로 만듭니다
-    readNaverSheet: async () => { throw new Error('새 프로그램에서는 구글 시트 대신 네이버 주문 엑셀 파일을 올려 주세요. (네이버 자동 연결은 준비 중입니다)'); },
-    runAutoNaver: async () => { throw new Error('네이버 자동 출고는 네이버 API 연결 후 사용할 수 있습니다 (준비 중)'); },
-    setAutoNaver: async () => { throw new Error('네이버 자동 출고는 네이버 API 연결 후 사용할 수 있습니다 (준비 중)'); },
-    exportSheet: async () => { throw new Error('새 프로그램에서는 엑셀 파일로 내려받아 주세요'); },
+    // 빠른 저장(화면이 먼저 바꾸고 뒤에서 저장): 저장만 하고 전체 데이터는 다시 안 읽음
+    runFast: async (name, args) => {
+      const FAST = ['saveSkus', 'deleteSku', 'deleteBatch', 'savePartner', 'deletePartner', 'saveRules', 'deleteRule', 'saveMaps', 'deleteMap', 'saveConf', 'deleteConf', 'saveQuote', 'deleteQuote', 'saveMemo', 'applyUpload', 'editSku', 'deleteAllSkus', 'addMoves'];
+      if (!FAST.includes(name)) throw new Error('빠른 저장을 지원하지 않는 기능: ' + name);
+      FASTMODE = true; try { await API[name](...(args || [])); } finally { FASTMODE = false; }
+      return { ok: true };
+    },
+    // 새 버전: Vercel이 배포한 version.json을 보고 알려 줌 (다시 열면 바로 새 화면)
+    latestVersion: async () => { let v = BUILD.version || ''; try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) v = (await r.json()).version || v; } catch (e) { /* 그대로 */ } return { running: v, latest: v, loader: false }; },
+    updateNow: async () => { const r = await API.latestVersion(); return { running: r.latest, latest: r.latest, ready: true, loader: true }; },
+    checkUpdate: async () => ({ current: BUILD.version || '', latest: BUILD.version || '', notes: '', available: false, loader: true }),
+    applyUpdate: async () => ({ ok: true }),
+    bgMaintain: async () => true,
+    // 구글 시트 자동 연동(네이버 원가관리·쿠팡 매출장·중국 발주서)은 구글 쪽 '자동 처리 담당'이 맡음 (다음 단계)
+    readNaverSheet: async () => { throw new Error('웹판에서는 네이버 원가관리 시트를 구글 쪽 자동 처리 담당이 매일 읽어서 넣습니다 (준비 중). 지금은 주문 엑셀 파일을 올려 주세요.'); },
+    readCoupangSheets: async () => { throw new Error('웹판에서는 쿠팡 매출장을 구글 쪽 자동 처리 담당이 읽어서 넣습니다 (준비 중). 지금은 엑셀 파일을 올려 주세요.'); },
+    readPoSheet: async () => { throw new Error('웹판에서는 중국 발주서 입고 탭을 구글 쪽 자동 처리 담당이 읽어서 넣습니다 (준비 중).'); },
+    runAutoNaver: async () => { throw new Error('자동 출고는 구글 쪽 자동 처리 담당이 실행합니다 (준비 중)'); },
+    runAutoCoupang: async () => { throw new Error('자동 출고는 구글 쪽 자동 처리 담당이 실행합니다 (준비 중)'); },
+    runAutoPo: async () => { throw new Error('자동 입고는 구글 쪽 자동 처리 담당이 실행합니다 (준비 중)'); },
+    setAutoNaver: async () => { throw new Error('자동 출고 설정은 구글 쪽 자동 처리 담당에서 합니다 (준비 중)'); },
+    setAutoCoupang: async () => { throw new Error('자동 출고 설정은 구글 쪽 자동 처리 담당에서 합니다 (준비 중)'); },
+    setAutoPo: async () => { throw new Error('자동 입고 설정은 구글 쪽 자동 처리 담당에서 합니다 (준비 중)'); },
+    exportSheet: async () => { throw new Error('웹판에서는 [엑셀 받기]로 내려받아 주세요'); },
   };
 
   /* ---------- 예전 프로그램(구글 시트)에서 옮겨 오기 ----------
    * 재고DB 구글 시트에서 [파일 → 다운로드 → Microsoft Excel(.xlsx)]로 받은 파일을 그대로 읽습니다. */
-  const MOVE_CODE = { '발주 등록': 'order', '입고': 'inbound', '파스토 이동(출)': 'fassto_out', '파스토 이동(입)': 'fassto_in', '로켓 출고': 'rocket', '거래처 출고': 'b2b', '개별 출고': 'ship', 'N배송 판매': 'nsale', '반품 입고': 'return', '불량·폐기': 'loss', '실사 조정': 'adjust' };
-  const LOC_CODE = { '본사창고': 'hq', '파스토': 'fassto', '입고예정': 'pending' };
+  const rev = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [v, k]));
+  const MOVE_CODE = rev(BUILD.moveLabel), LOC_CODE = rev(BUILD.locLabel);
   const dayStr = (v) => { const t = str(v); const m = t.match(/(\d{4})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; const m2 = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m2) return `${m2[3].length === 2 ? '20' + m2[3] : m2[3]}-${m2[1].padStart(2, '0')}-${m2[2].padStart(2, '0')}`; return null; };
   const tsStr = (v) => { const t = str(v); if (!t) return nowIso(); const d = new Date(t.replace(' ', 'T')); return isNaN(d) ? nowIso() : d.toISOString(); };
   function planImport(wb, XLSX) {
@@ -238,8 +274,8 @@
     P.photos = tab('상품사진').filter((r) => str(r[0]) && /^data:image\//.test(str(r[2]))).map((r) => ({ key: str(r[0]), name: str(r[1]), data: str(r[2]) }));
     P.conf = tab('설정').filter((r) => str(r[0])).map((r) => ({ key: str(r[0]), value: String(r[1] ?? '') }));
     P.quotes = tab('견적서').filter((r) => str(r[0])).map((r) => { let body = {}; try { body = JSON.parse(String(r[6] || '{}')); } catch (e) { /* 깨진 내용은 비움 */ } return { no: str(r[0]), date: dayStr(r[1]), to_name: str(r[2]), total: num(r[3]), supply: num(r[4]), vat: num(r[5]), body, by: str(r[7]), at: tsStr(r[8]) }; });
-    P.orders_done = [...new Map(tab('처리주문').filter((r) => str(r[0])).map((r) => [str(r[0]), { order_key: str(r[0]), day: dayStr(r[1]), file: str(r[2]), at: tsStr(r[3]) }])).values()];
-    P.uploads = [...new Map(tab('업로드').filter((r) => str(r[0])).map((r) => [str(r[0]), { sig: str(r[0]), file: str(r[1]), units: num(r[2]), at: tsStr(r[3]), by: str(r[4]) }])).values()];
+    P.orders_done = [...new Map(tab('처리주문').filter((r) => str(r[0])).map((r) => [str(r[0]), { order_key: str(r[0]), day: dayStr(r[1]), file: str(r[2]), at: tsStr(r[3]), batch: str(r[4]) }])).values()];
+    P.uploads = [...new Map(tab('업로드').filter((r) => str(r[0])).map((r) => [str(r[0]), { sig: str(r[0]), file: str(r[1]), units: num(r[2]), at: tsStr(r[3]), by: str(r[4]), batch: str(r[5]) }])).values()];
     const memo = tab('메모')[0]; P.memo = memo ? [{ id: 1, text: str(memo[0]), at: tsStr(memo[1]), by: str(memo[2]) }] : [];
     // 이름이 겹치는 줄은 마지막 것만
     for (const [k, pk] of [['skus', 'code'], ['partners', 'name'], ['moves', 'id'], ['maps', 'id'], ['rules', 'id'], ['photos', 'key'], ['conf', 'key'], ['quotes', 'no']]) P[k] = [...new Map(P[k].map((x) => [x[pk], x])).values()];

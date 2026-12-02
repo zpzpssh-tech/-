@@ -128,6 +128,11 @@ create table if not exists memo (
 );
 insert into memo (id) values (1) on conflict do nothing;
 
+-- 예전에 만든 표에 나중에 생긴 칸 추가 (기록 묶음: 기록을 지우면 '이미 뺀 주문'·'올린 파일' 표시도 같이 지움)
+alter table orders_done add column if not exists batch text not null default '';
+alter table uploads add column if not exists batch text not null default '';
+create index if not exists orders_done_batch_idx on orders_done (batch);
+
 -- ===== 권한: allowed_users 에 있는 이메일만 들어올 수 있음 =====
 create or replace function my_role() returns text
 language sql stable security definer set search_path = public as $$
@@ -178,21 +183,31 @@ create or replace function apply_upload(p_moves jsonb, p_maps jsonb, p_orders js
 language plpgsql as $$
 begin
   if my_role() not in ('owner', 'staff') then raise exception '권한이 없습니다'; end if;
-  insert into orders_done (order_key, day, file)
-    select x ->> 'no', nullif(x ->> 'day', '')::date, coalesce(x ->> 'file', '')
+  insert into orders_done (order_key, day, file, batch)
+    select x ->> 'no', nullif(x ->> 'day', '')::date, coalesce(x ->> 'file', ''), coalesce(x ->> 'batch', '')
     from jsonb_array_elements(coalesce(p_orders, '[]'::jsonb)) x
     where coalesce(x ->> 'no', '') <> ''
-    on conflict (order_key) do nothing;
+    on conflict (order_key) do update set day = excluded.day, file = excluded.file, batch = excluded.batch, at = now();
   insert into moves select * from jsonb_populate_recordset(null::moves, coalesce(p_moves, '[]'::jsonb));
   insert into maps (id, key, sku, mult)
     select x ->> 'id', x ->> 'key', x ->> 'sku', coalesce((x ->> 'mult')::numeric, 1)
     from jsonb_array_elements(coalesce(p_maps, '[]'::jsonb)) x
     on conflict (id) do update set key = excluded.key, sku = excluded.sku, mult = excluded.mult, updated_at = now();
   if p_upload is not null then
-    insert into uploads (sig, file, units, by)
-      values (p_upload ->> 'sig', coalesce(p_upload ->> 'file', ''), coalesce((p_upload ->> 'units')::numeric, 0), coalesce(p_upload ->> 'by', ''))
-      on conflict (sig) do nothing;
+    insert into uploads (sig, file, units, by, batch)
+      values (p_upload ->> 'sig', coalesce(p_upload ->> 'file', ''), coalesce((p_upload ->> 'units')::numeric, 0), coalesce(p_upload ->> 'by', ''), coalesce(p_upload ->> 'batch', ''))
+      on conflict (sig) do update set units = excluded.units, at = now(), by = excluded.by, batch = excluded.batch;
   end if;
+end $$;
+
+-- ===== 기록 묶음 지우기: 기록 + 그 묶음의 '이미 뺀 주문'·'올린 파일' 표시를 한 번에 =====
+create or replace function delete_batch(p_batch text) returns void
+language plpgsql as $$
+begin
+  if my_role() not in ('owner', 'staff') then raise exception '권한이 없습니다'; end if;
+  delete from moves where batch = p_batch or (batch = '' and id = p_batch);
+  delete from orders_done where batch = p_batch;
+  delete from uploads where batch = p_batch;
 end $$;
 
 -- 처음 설치할 때 넣어 두는 판매 채널 (나중에 화면에서 고칠 수 있음)

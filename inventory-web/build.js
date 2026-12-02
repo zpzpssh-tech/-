@@ -16,6 +16,30 @@ async function main() {
   fs.mkdirSync(out, { recursive: true });
   for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(out, f));
 
+  // 화면은 구글판(inventory-gas/Index.html)을 그대로 씀 → 한 곳만 고치면 웹판도 같이 바뀜
+  //  · 버전·기본 매칭 규칙·기록 이름표도 구글판 Code.gs에서 뽑아서 app-build.js 로
+  const gas = path.join(__dirname, '..', 'inventory-gas');
+  const code = fs.readFileSync(path.join(gas, 'Code.gs'), 'utf8');
+  const grab = (re, what) => { const m = code.match(re); if (!m) throw new Error('Code.gs 에서 ' + what + ' 을(를) 찾지 못했습니다'); return m[1]; };
+  const lit = (src) => Function('"use strict"; return (' + src + ');')();
+  const build = {
+    version: grab(/const APP_VERSION = '([^']+)'/, 'APP_VERSION'),
+    baseRules: JSON.parse(grab(/^const BASE_RULES = (\[.*\]);$/m, 'BASE_RULES')),
+    moveLabel: lit(grab(/const MOVE_LABEL = (\{[\s\S]*?\});/, 'MOVE_LABEL')),
+    locLabel: lit(grab(/const LOC_LABEL = (\{[\s\S]*?\});/, 'LOC_LABEL')),
+  };
+  fs.writeFileSync(path.join(out, 'app-build.js'), `window.APP_BUILD = ${JSON.stringify(build)};\n`);
+  fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ version: build.version }));
+  let html = fs.readFileSync(path.join(gas, 'Index.html'), 'utf8');
+  const inject = ['<link rel="manifest" href="manifest.webmanifest">', '<link rel="icon" href="icon.svg" type="image/svg+xml">', '<title>올투게더나우 재고관리</title>',
+    '<script src="config.js"></script>', '<script src="app-build.js"></script>',
+    '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>',
+    '<script src="db.js"></script>', '<script src="web.js"></script>'].join('\n');
+  if (!/<head>/i.test(html)) throw new Error('Index.html 에 <head> 가 없습니다');
+  html = html.replace(/<head>/i, '<head>\n' + inject);
+  fs.writeFileSync(path.join(out, 'index.html'), html);
+  console.log(`화면: 구글판 Index.html (버전 ${build.version}, 기본 규칙 ${build.baseRules.length}개)`);
+
   // 공개용 값만 화면에 넣음 (service_role 같은 비밀 키는 절대 넣지 않음)
   const cfg = {
     supabaseUrl: pick('SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL'),

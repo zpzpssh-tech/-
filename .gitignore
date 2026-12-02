@@ -6,3 +6,7 @@ inventory-gas/불러오기/6_*
 inventory-gas/불러오기/7_*
 inventory-gas/불러오기/8_*
 inventory-gas/불러오기/9_*
+
+# 웹판 배포 결과물 (Vercel이 만듦)
+inventory-web/public/
+inventory-web/node_modules/
