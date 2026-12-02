@@ -1367,6 +1367,7 @@ function renderLocs() {
 // 위 칸을 누르면 그 창고 재고만 (전체를 누르면 모두) — 화면 이동 없음
 function setStLoc(l) {   // 재고 화면: 카드를 그 창고 기준으로 거름 · 다른 화면: 그 자리에서 창고 재고 목록 창을 띄움 (화면 이동 없음)
   if (S.view === 'stock') { S.stLoc = l || ''; renderLocs(); renderStock(); return; }
+  if (S.view === 'home') { S.stLoc = l || ''; renderLocs(); renderHome(); return; }   // 홈: 그 창고 기준 대시보드로
   openLocModal(l || '');
 }
 /* ---------- 창고별 재고 목록 창 ---------- */
@@ -1622,11 +1623,12 @@ function widget(title, tip, body, opts = {}) {
     ${opts.legend || ''}<div class="wbody${opts.flush ? ' flush' : ''}">${body}</div></div>`;
 }
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return ymd(x); };
-function dailySeries(days) {
+function dailySeries(days, loc) {
   const start = daysAgo(days - 1), map = new Map();
   for (let k = 0; k < days; k++) map.set(addDays(start, k), { out: 0, inb: 0, rocket: 0, b2b: 0 });
   for (const m of S.moves) {
     const d = map.get(m.date); if (!d) continue;
+    if (loc) { if (m.loc !== loc) continue; if (SALES.has(m.type) && m.qty < 0) d.out += -m.qty; if (m.qty > 0 && (m.type === 'inbound' || m.type === 'fassto_in' || m.type === 'cp_in')) d.inb += m.qty; continue; }   // 창고 하나: 그 창고 판매 · 들어온 것(입고·이동 받음)
     if (SALES.has(m.type) && m.qty < 0) { d.out += -m.qty; if (m.type === 'rocket') d.rocket += -m.qty; if (m.type === 'b2b') d.b2b += -m.qty; }
     if (m.type === 'inbound' && m.qty > 0 && m.loc !== 'pending') d.inb += m.qty;
   }
@@ -1679,6 +1681,21 @@ function donutSVG(pct, label) {
     <circle cx="66" cy="66" r="${r}" fill="none" stroke="url(#dg)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(c * v / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 66 66)"/>
     <text class="big" x="66" y="70" text-anchor="middle">${v}%</text><text class="sm" x="66" y="88" text-anchor="middle">${esc(label)}</text></svg>`;
 }
+/** 창고 하나 기준 상품별: 그 창고 재고 · 그 창고 판매(고른 기간) · 하루 판매 · 버틸 날 · 상태 (파스토·쿠팡은 '보충' 기준: 14일 미만 지금, 30일 미만 곧) */
+function locRows(L) {
+  const lg = ledger(stockWin()), anyR = lg.values().next().value || {}, win = anyR.win || stockWin(), from = daysAgo(win), sold = new Map();
+  for (const m of S.moves) if (m.loc === L && SALES.has(m.type) && m.qty < 0 && m.date >= from) sold.set(m.sku, (sold.get(m.sku) || 0) - m.qty);
+  const out = [];
+  for (const [code, r] of lg) {
+    const sk = S.skus.get(code) || {}, have = r[L] || 0, sd = sold.get(code) || 0;
+    if (!have && !sd) continue;
+    if (sk.active === false && !have) continue;
+    const daily = sd / win, days = daily > 0 ? Math.max(0, have) / daily : Infinity;
+    const status = L === 'hq' ? r.status : have <= 0 ? (sd ? 'bad' : 'none') : days < 14 ? 'bad' : days < 30 ? 'warn' : 'ok';
+    out.push({ code, s: sk, r, have, sold: sd, daily, days, status, fill: daily > 0 ? Math.max(0, Math.ceil(daily * 45 - have)) : 0 });
+  }
+  return { rows: out, win };
+}
 function renderHome() {
   $('hm-actions').innerHTML = Object.entries(GROUPS).filter(([k]) => k !== 'etc').map(([k, g]) => `<button type="button" class="tile" data-gogroup="${k}">${ICON[g.icon]}<b>${g.label}</b><span>${g.sub}</span></button>`).join('') +
     `<button type="button" class="tile" data-goview="upload">${ICON.sheet}<b>엑셀 입출고</b><span>주문서 출고 · 입고 내역 입고</span></button>` +
@@ -1688,6 +1705,8 @@ function renderHome() {
   const startGuide = S.skus.size ? '' : widget('처음 시작하기', '', `<div class="kv"><div><span>① 상품 등록 — 기존 재고 엑셀을 올리거나 하나씩 추가</span><a href="#excel">엑셀로 올리기 ›</a></div>
       <div><span>② 지금 재고 넣기 — 창고에서 세어본 수량 입력</span><a href="#record" data-gogroup="count">재고 실사 ›</a></div>
       <div><span>③ 매일 기록 — 들어오고 나갈 때마다 위 버튼으로</span><span></span></div></div>`, { span: true });
+  const HL = S.stLoc && WH.includes(S.stLoc) ? S.stLoc : '';
+  if (HL) { renderHomeLoc(HL, startGuide); return; }
   const c = statusCounts(), lg = ledger(stockWin());
   $('hm-sub').textContent = !S.skus.size ? '처음 시작하시나요? 아래 \'처음 시작하기\' 순서대로 하면 됩니다.' : `상품 ${fmt(c.all)}개를 관리하고 있어요` + (c.nostock ? ` · 재고를 아직 안 넣은 상품 ${c.nostock}개 (재고 실사로 넣어 주세요)` : '') + (c.neg ? ` · 재고가 마이너스인 상품 ${c.neg}개는 빠진 기록이 있는지 확인해 주세요` : '');
   $('hm-status').innerHTML = `
@@ -1761,6 +1780,60 @@ function renderHome() {
 
   dash.innerHTML = startGuide + wStock + wPend + wMonth + wNeed + wChart + wMemo + wRecent;
   if (memoFocused) { const t = $('hm-memo'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
+
+/* ---------- 홈: 창고 하나 기준 (위 칸에서 본사창고·파스토·쿠팡 휴책·유큐어를 눌렀을 때) ---------- */
+function renderHomeLoc(L, startGuide) {
+  const dash = $('hm-dash'), name = LOC[L], { rows, win } = locRows(L), hq = L === 'hq';
+  const cnt = { bad: 0, warn: 0, ok: 0 }; let have = 0, neg = 0, sold = 0;
+  for (const x of rows) { have += x.have; sold += x.sold; if (x.have < 0) neg++; if (x.status === 'bad') cnt.bad++; else if (x.status === 'warn') cnt.warn++; else if (x.status === 'ok') cnt.ok++; }
+  $('hm-sub').innerHTML = `<b>${esc(name)}</b> 기준 · 재고 있는 상품 ${fmt(rows.filter((x) => x.have > 0).length)}개 · 합계 ${fmt(have)}개 · 최근 ${win}일 판매 ${fmt(sold)}개 <a href="#" data-homeall>전체 보기</a>`;
+  const t = hq ? ['지금 주문하세요', '공장 주문이 늦으면 품절돼요', '곧 주문하세요', '주문 시점이 가까워요'] : ['지금 채우세요', `${name} 재고가 2주도 안 남았어요`, '곧 채우세요', '한 달 안에 떨어져요'];
+  $('hm-status').innerHTML = `
+    <button type="button" class="stile bad" data-stfilter="bad"><b>${fmt(cnt.bad)}</b><span class="t">${t[0]}</span><span class="d">${t[1]}</span></button>
+    <button type="button" class="stile warn" data-stfilter="warn"><b>${fmt(cnt.warn)}</b><span class="t">${t[2]}</span><span class="d">${t[3]}</span></button>
+    <button type="button" class="stile ok" data-stfilter="ok"><b>${fmt(cnt.ok)}</b><span class="t">충분해요</span><span class="d">당분간 걱정 없어요</span></button>`;
+  const okPct = rows.length ? Math.round((cnt.ok / rows.length) * 100) : 0;
+  const wStock = widget(`${esc(name)} 재고`, hq ? '본사창고 재고 (주문 상태는 전체 창고 기준)' : `${name} 재고와 판매로 계산 (하루 판매 = 최근 ${win}일 판매 ÷ ${win}일)`, `<div class="donutwrap">${donutSVG(okPct, '충분한 상품')}<div class="kv">
+    <div><span>상품 (재고·판매 있음)</span><b>${fmt(rows.length)}개</b></div>
+    <div class="bad"><span>${t[0]}</span><b>${fmt(cnt.bad)}개</b></div>
+    <div class="warn"><span>${t[2]}</span><b>${fmt(cnt.warn)}개</b></div>
+    <div class="${neg ? 'bad' : ''}"><span>마이너스 재고</span><b>${fmt(neg)}개</b></div>
+    <div><span>최근 ${win}일 판매</span><b>${fmt(sold)}개</b></div>
+    <div><span>${esc(name)} 보유 수량</span><b>${fmt(have)}개</b></div></div></div>`, { more: 'stock' });
+  // 채워야 할 상품 (본사: 주문 / 파스토·쿠팡: 본사에서 보낼 수량 = 45일치 - 지금)
+  const dn = (d) => (d === Infinity ? 1e12 : d);
+  const need = rows.filter((x) => x.status === 'bad' || x.status === 'warn').sort((a, b) => (a.status === 'bad' ? 0 : 1) - (b.status === 'bad' ? 0 : 1) || dn(hq ? a.r.days : a.days) - dn(hq ? b.r.days : b.days)).slice(0, 10);
+  const wNeed = widget(hq ? '주문 필요 상품' : `${esc(name)}에 채울 상품`, hq ? '전체 보유 + 오는 중이 주문 시점 아래인 상품' : `${name} 재고가 30일치보다 적은 상품. 추천 = 45일치가 되도록 본사창고에서 보낼 수량`, need.length
+    ? `<table class="mini"><thead><tr><th>상품</th><th class="n">${hq ? '전체 보유' : esc(WH_SHORT[L]) + ' 재고'}</th><th class="n">하루 판매</th><th class="n">버틸 날</th><th class="n">${hq ? '추천 주문' : '보낼 수량'}</th></tr></thead><tbody>${need.map((x) => `<tr data-sku="${esc(x.code)}"><td><span class="pill ${STATUS[x.status][0]}" style="margin-right:4px">${x.status === 'bad' ? '지금' : '곧'}</span>${esc(x.s.name || x.code)} <span class="muted">${esc(x.s.option || '')}</span></td><td class="n">${fmt(hq ? x.r.have : x.have)}</td><td class="n">${(Math.round((hq ? x.r.daily : x.daily) * 10) / 10).toLocaleString('ko-KR')}</td><td class="n">${(hq ? x.r.days : x.days) === Infinity ? '—' : fmt(hq ? x.r.days : x.days) + '일'}</td><td class="n"><b>${fmt(hq ? x.r.suggest : x.fill)}</b></td></tr>`).join('')}</tbody></table>`
+    : `<div class="empty">${hq ? '주문이' : '채울'} 필요한 상품이 없어요.</div>`, { flush: !!need.length, more: 'stock', cls: 'hm-need' });
+  // 이번 달 (이 창고)
+  const td = today(), mo = td.slice(0, 7), sum = { in: 0, out: 0, mvin: 0, mvout: 0, ret: 0, loss: 0 };
+  for (const m of S.moves) {
+    if (m.loc !== L || !m.date.startsWith(mo)) continue;
+    if (m.type === 'inbound' && m.qty > 0) sum.in += m.qty;
+    if (SALES.has(m.type) && m.qty < 0) sum.out += -m.qty;
+    if ((m.type === 'fassto_in' || m.type === 'cp_in') && m.qty > 0) sum.mvin += m.qty;
+    if ((m.type === 'fassto_out' || m.type === 'cp_out') && m.qty < 0) sum.mvout += -m.qty;
+    if (m.type === 'return') sum.ret += m.qty;
+    if ((m.type === 'loss' || m.type === 'adjust') && m.qty < 0) sum.loss += -m.qty;
+  }
+  const bmax = Math.max(1, ...Object.values(sum));
+  const bar = (label, v, cls) => `<div class="bar"><span>${label}</span><span class="track"><i class="${cls || ''}" style="width:${Math.max(v ? 3 : 0, (v / bmax) * 100)}%"></i></span><b>${fmt(v)}</b></div>`;
+  const wMonth = widget(`이번 달 ${esc(name)} <span class="muted small" style="font-weight:500">${Number(mo.slice(5))}월</span>`, `이번 달 1일부터 오늘까지 ${name}에 기록된 수량`, `<div class="bars">
+    ${hq ? bar('입고', sum.in, 'in') : ''}${bar('판매(출고)', sum.out)}${hq ? bar('다른 창고로 보냄', sum.mvout, 'mv') : bar('본사에서 받음', sum.mvin, 'in')}${bar('반품 입고', sum.ret, 'in')}${bar('불량·부족', sum.loss, 'loss')}</div>`, { more: 'history' });
+  // 30일 추이 (이 창고)
+  const ser = dailySeries(30, L), last7 = ser.slice(-7).reverse();
+  const wChart = widget(`${esc(name)} 추이 <span class="muted small" style="font-weight:500">최근 30일</span>`, `하루 판매와 들어온 수량(${hq ? '입고' : '본사에서 받은 것 포함'})`, `<div class="chart">${chartSVG(ser)}</div>
+    <table class="mini"><thead><tr><th>날짜</th><th class="n">판매</th><th class="n">들어옴</th></tr></thead><tbody>${last7.map((d) => `<tr><td>${d.date.slice(5).replace('-', '/')}</td><td class="n">${fmt(d.out)}</td><td class="n">${fmt(d.inb)}</td></tr>`).join('')}</tbody></table>`,
+    { span: true, flush: true, more: 'history', legend: '<div class="legend"><span><i style="background:var(--accent)"></i>판매</span><span><i style="background:var(--ok)"></i>들어옴</span></div>' });
+  // 최근 기록 (이 창고)
+  const hx = xferIndex(), inLoc = (m) => m.loc === L || (isXfer(m) && (hx.get(m.batch) || []).some((x) => x.loc === L));
+  const recent = S.moves.filter((m) => !xferHidden(m, hx) && inLoc(m)).sort((a, b) => -cmpMove(a, b)).slice(0, 10);
+  const wRecent = widget(`최근 기록 · ${esc(name)}`, '', recent.length
+    ? `<table class="mini"><thead><tr><th>날짜</th><th>구분</th><th>상품</th><th class="n">수량</th><th>판매처</th></tr></thead><tbody>${recent.map((m) => { const sk = S.skus.get(m.sku) || {}; return `<tr data-sku="${esc(m.sku)}"><td>${esc(m.date.slice(5).replace('-', '/'))}</td><td>${esc(isXfer(m) ? xferWhere(m, hx) : MOVE[m.type] || m.type)}</td><td>${esc(sk.name || m.sku)} <span class="muted">${esc(sk.option || '')}</span></td>${moveQtyTd(m)}<td class="muted small">${esc(moveSource(m))}</td></tr>`; }).join('')}</tbody></table>`
+    : '<div class="empty">이 창고 기록이 없어요.</div>', { span: true, flush: !!recent.length, more: 'history' });
+  dash.innerHTML = startGuide + wStock + wNeed + wMonth + wChart + wRecent;
 }
 
 /* ---------- 상품 상세 ---------- */
@@ -3099,7 +3172,13 @@ $('hm-actions').addEventListener('click', (e) => {
   if (v) location.hash = '#' + v.dataset.goview;
   if (e.target.closest('[data-naver]')) { location.hash = '#upload'; setUpMode('out'); if ($('up-sheet-url').value) { toast('날짜를 고르고 [시트에서 가져오기]를 누르세요. 아래 날짜 버튼으로 바로 불러올 수도 있어요'); $('up-sheet-day').focus(); } else toast('네이버 원가 관리 시트 주소를 한 번 넣어 주세요. 다음부터는 버튼 하나로 가져옵니다'); }
 });
-$('hm-status').addEventListener('click', (e) => { const b = e.target.closest('[data-stfilter]'); if (!b) return; S.stStatus = b.dataset.stfilter; S.stPart = ''; location.hash = '#stock'; renderStock(); });
+$('hm-status').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-stfilter]'); if (!b) return;
+  // 파스토·쿠팡 기준 홈: 그 창고 '채울 상품' 표로 (재고 화면의 주문 상태는 전체 기준이라 다름)
+  if (S.stLoc && S.stLoc !== 'hq' && WH.includes(S.stLoc)) { const w = document.querySelector('#hm-dash .hm-need'); if (w) w.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  S.stStatus = b.dataset.stfilter; S.stPart = ''; location.hash = '#stock'; renderStock();
+});
+$('hm-sub').addEventListener('click', (e) => { if (!e.target.closest('[data-homeall]')) return; e.preventDefault(); S.stLoc = ''; renderLocs(); renderHome(); });
 $('hm-dash').addEventListener('click', async (e) => {
   const c = e.target.closest('[data-sku]'); if (c) { openSku(c.dataset.sku, ''); return; }
   const g = e.target.closest('[data-gogroup]'); if (g) { e.preventDefault(); startRecord(GROUPS[g.dataset.gogroup].forms[0]); return; }
