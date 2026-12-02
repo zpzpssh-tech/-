@@ -73,7 +73,7 @@
   }
   // 마지막으로 구글 쪽이 확인한 시각이 20분 안이면 '연결됨'
   const bridgeAlive = (c) => { const t = c.bridgeTick || c.bridgeAt; if (!t) return false; const ms = Date.parse(String(t).replace(' ', 'T') + '+09:00'); return !isNaN(ms) && Date.now() - ms < 20 * 60000; };
-  const NO_BRIDGE = '구글 쪽 자동 처리 담당이 아직 연결되지 않았어요.\n예전 구글 프로그램 주소 끝에 ?web=connect 를 붙여 열고, Supabase 주소와 공개 키를 넣어 [연결]을 눌러 주세요.';
+  const NO_BRIDGE = '구글 쪽 자동 처리 담당이 아직 연결되지 않았어요. 구글 앱 주소 끝에 ?web=connect 를 붙여 열고 [연결]을 눌러 주세요.';
   async function autoSave(ch, on) {
     canWrite();
     await q(sb.from('conf').upsert(Object.keys(ch).map((k) => ({ key: k, value: ch[k], updated_at: nowIso() }))));
@@ -344,5 +344,5 @@
     return getData();
   }
 
-  window.DB = { API, session, signIn, signInPw, signOut, whoami, planImport, runImport, ready: !!sb, onAuth: (fn) => sb && sb.auth.onAuthStateChange(fn) };
+  window.DB = { API, bridgeStatus: async () => { need(); const c = await confNow(['bridgeTick', 'bridgeAt']); return { alive: bridgeAlive(c), tick: c.bridgeTick || c.bridgeAt || '' }; }, session, signIn, signInPw, signOut, whoami, planImport, runImport, ready: !!sb, onAuth: (fn) => sb && sb.auth.onAuthStateChange(fn) };
 })();

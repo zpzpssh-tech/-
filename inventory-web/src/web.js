@@ -63,6 +63,18 @@
       // 오른쪽 위: 로그인한 이메일 · 로그아웃
       const top = document.getElementById('reload');
       if (top && !document.getElementById('web-me') && !who.open) { const s = document.createElement('span'); s.id = 'web-me'; s.className = 'small muted'; s.style.cssText = 'margin-left:6px;white-space:nowrap'; s.innerHTML = `${who.email.split('@')[0]} · <a href="#" id="web-logout">로그아웃</a>`; top.insertAdjacentElement('afterend', s); s.querySelector('#web-logout').addEventListener('click', async (e) => { e.preventDefault(); await DB.signOut(); location.reload(); }); }
+      // 엑셀 입출고 화면 맨 위: 구글 '자동 처리 담당' 연결 상태 (1분마다 다시 확인)
+      const bridgeBox = async () => {
+        const host = document.querySelector('#v-excel .panel'); if (!host) return;
+        let el = document.getElementById('web-bridge');
+        if (!el) { el = document.createElement('div'); el.id = 'web-bridge'; el.className = 'banner'; el.style.cssText = 'margin-bottom:10px'; host.insertAdjacentElement('afterbegin', el); }
+        let st; try { st = await DB.bridgeStatus(); } catch (e) { return; }
+        el.className = 'banner ' + (st.alive ? 'info' : 'warn');
+        el.innerHTML = st.alive
+          ? `✅ <b>구글 자동 처리 담당 연결됨</b> <span class="small">· 마지막 확인 ${String(st.tick).slice(5, 16)} · 네이버·쿠팡 자동 출고와 중국 입고가 웹판에 바로 들어옵니다</span>`
+          : `⚠️ <b>구글 자동 처리 담당이 연결되지 않았어요</b><br><span class="small">지금은 자동 출고가 예전 구글 시트에 들어가고 웹판 재고는 안 빠집니다. 구글 앱 주소 끝에 <b>?web=connect</b> 를 붙여 열고 Supabase 주소·공개 키를 넣어 [연결]을 눌러 주세요.${st.tick ? ' (마지막 확인 ' + String(st.tick).slice(5, 16) + ')' : ''}</span>`;
+      };
+      bridgeBox(); setInterval(bridgeBox, 60000);
       if (who.role !== 'owner') return;
       const host = document.querySelector('#v-excel .panel'); if (!host || document.getElementById('web-mig')) return;
       const box = document.createElement('div'); box.id = 'web-mig'; box.className = 'banner info'; box.style.cssText = 'display:grid;gap:8px';

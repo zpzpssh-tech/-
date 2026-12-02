@@ -1340,7 +1340,7 @@ function guard() { if (!ready()) { toast('아직 데이터를 불러오는 중�
 function writeFail(e) {
   const msg = String((e && e.message) || e || '');
   if (/permission|권한|access|denied/i.test(msg)) { S.canWrite = false; applyWriteState(); }
-  toast(msg && msg.length < 90 ? msg : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요');
+  toast(msg && msg.length < 240 ? msg.replace(/\s*\n\s*/g, ' ') : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요');   // 이유가 보이게 (너무 길 때만 짧은 문구)
 }
 function applyWriteState() {
   for (const id of ['rc-save', 'it-save', 'pt-save']) $(id).disabled = !S.canWrite;
