@@ -1408,7 +1408,7 @@ $('locmodal').addEventListener('click', (e) => {
     xlsxDownload(`재고_${l ? LOC[l] : '전체'}_${today()}.xlsx`, '재고', [['코드', '상품명', '옵션', '부위', ...cols.map((w) => LOC[w]), ...(l ? [] : ['합계'])], ...rows.map(({ code, s, r, n }) => [code, s.name, s.option || '', s.part || '', ...cols.map((w) => r[w] || 0), ...(l ? [] : [n])])]);
     return;
   }
-  const row = e.target.closest('[data-lmsku]'); if (row) { $('locmodal').hidden = true; openSku(row.dataset.lmsku); }
+  const row = e.target.closest('[data-lmsku]'); if (row) { $('locmodal').hidden = true; openSku(row.dataset.lmsku, S.lmLoc || ''); }
 });
 $('lm-q').addEventListener('input', renderLocModal);
 $('lm-zero').addEventListener('change', renderLocModal);
@@ -1789,11 +1789,18 @@ function moveSource(m) {
   if (/ESK|이카운트/i.test(t)) return '이카운트 쇼핑몰';
   return '';
 }
-function openSku(code) {
+// loc = 창고를 골라 놓고(위 칸·창고별 목록) 연 경우: 그 창고 숫자와 그 창고 기록만. '모든 창고 보기'로 전체
+function openSku(code, loc) {
   const s = S.skus.get(code); if (!s) return;
+  if (loc === undefined) loc = S.skLoc || '';
+  S.skCode = code; S.skLoc = loc;
   const r = ledger(stockWin()).get(code) || {};
   const ix = xferIndex();
-  const recent = S.moves.filter((m) => m.sku === code && !xferHidden(m, ix)).sort((a, b) => -cmpMove(a, b)).slice(0, 8);
+  const inLoc = (m) => !loc || m.loc === loc || (isXfer(m) && (ix.get(m.batch) || []).some((x) => x.loc === loc));
+  const recent = S.moves.filter((m) => m.sku === code && !xferHidden(m, ix) && inLoc(m)).sort((a, b) => -cmpMove(a, b)).slice(0, loc ? 12 : 8);
+  const win = stockWin(), from = daysAgo(win);
+  const locSold = loc ? S.moves.reduce((a, m) => a + (m.sku === code && m.loc === loc && SALES.has(m.type) && m.qty < 0 && m.date >= from ? -m.qty : 0), 0) : 0;
+  const others = WH.filter((l) => l !== loc && r[l]).map((l) => `${WH_SHORT[l]} ${fmt(r[l])}`).join(' · ');
   const recRow = (m) => {
     // 둘째 줄: 엑셀 파일 이름 대신 '어디서 팔렸는지' (쇼핑몰·채널). 파일·자동 기록이 아닌 손으로 쓴 메모는 그대로
     const src = moveSource(m), fileMemo = /\.(xlsx|xls|csv)\b|매출장|주문분|자동 출고|엑셀 재고 불러오기/i.test(m.memo || '');
@@ -1801,10 +1808,12 @@ function openSku(code) {
     const note = line2 ? `<div class="small" style="color:${src ? 'var(--accent)' : 'var(--muted)'}">${esc(line2)}</div>` : '';
     return `<tr><td>${esc(m.date)}</td><td>${esc(moveName(m))}${note}</td><td>${esc(isXfer(m) ? xferWhere(m, ix) : LOC[m.loc] || '')}</td>${moveQtyTd(m)}</tr>`;
   };
-  $('sk-title').innerHTML = `${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.option || '')}</span>`;
+  $('sk-title').innerHTML = `${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.option || '')}</span>${loc ? ` <span class="pill">${esc(LOC[loc])}</span>` : ''}`;
   $('sk-body').innerHTML = `
-    <div class="small muted" style="margin-bottom:10px"><span class="code">${esc(code)}</span> · <span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span> ${daysWord(r)}</div>
-    <div class="locgrid">${WH.filter((l) => l !== 'coupang' || r.coupang).map((l) => `<div><b>${fmt(r[l])}</b><span>${esc(LOC[l])}</span></div>`).join('')}<div><b>${fmt(r.pending)}</b><span>오는 중</span></div></div>
+    <div class="small muted" style="margin-bottom:10px"><span class="code">${esc(code)}</span> · <span class="pill ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span> ${daysWord(r)}${loc ? ' <span class="small">(전체 창고 기준)</span>' : ''}</div>
+    ${loc ? `<div class="locgrid"><div><b>${fmt(r[loc])}</b><span>${esc(LOC[loc])}</span></div>${loc === 'hq' ? `<div><b>${fmt(r.pending)}</b><span>오는 중</span></div>` : ''}<div><b>${fmt(locSold)}</b><span>최근 ${win}일 판매 (이 창고)</span></div></div>
+      <p class="small muted" style="margin:6px 0 0">${others ? `다른 창고: ${esc(others)} · ` : ''}<a href="#" data-skall>모든 창고 보기</a></p>`
+    : `<div class="locgrid">${WH.filter((l) => l !== 'coupang' || r.coupang).map((l) => `<div><b>${fmt(r[l])}</b><span>${esc(LOC[l])}</span></div>`).join('')}<div><b>${fmt(r.pending)}</b><span>오는 중</span></div></div>`}
     <p class="small" style="margin:12px 0">하루 평균 <b>${r.daily ? r.daily.toFixed(1) : 0}개</b> 팔리고, 보유+오는 중이 <b>${fmt(r.point)}개</b> 아래로 내려가면 주문할 때예요.${(r.status === 'bad' || r.status === 'warn') && r.suggest ? ` 추천 주문량은 <b>${fmt(r.suggest)}개</b>입니다.` : ''}</p>
     <div class="qbtns" style="margin-bottom:12px">
       <button class="primary" data-quick="inbound" data-code="${esc(code)}">입고</button>
@@ -1814,7 +1823,7 @@ function openSku(code) {
       ${S.canWrite ? `<button class="ghost" data-skedit="${esc(code)}">✏️ 상품 정보 수정</button>` : ''}
     </div>
     <div id="sk-edit" hidden></div>
-    <div class="small muted" style="font-weight:700;margin-bottom:6px">최근 기록</div>
+    <div class="small muted" style="font-weight:700;margin-bottom:6px">최근 기록${loc ? ` · ${esc(LOC[loc])}만` : ''}</div>
     <div class="tablebox fit" style="max-height:240px"><table>${recent.length ? '<colgroup><col class="c-date"><col><col class="c-where"><col class="c-qty"></colgroup><thead><tr><th>날짜</th><th>무슨 일</th><th>창고</th><th class="n">수량</th></tr></thead><tbody>' +
       recent.map(recRow).join('') + '</tbody>'
       : '<tbody><tr><td class="empty">아직 기록이 없어요</td></tr></tbody>'}</table></div>`;
@@ -3092,7 +3101,7 @@ $('hm-actions').addEventListener('click', (e) => {
 });
 $('hm-status').addEventListener('click', (e) => { const b = e.target.closest('[data-stfilter]'); if (!b) return; S.stStatus = b.dataset.stfilter; S.stPart = ''; location.hash = '#stock'; renderStock(); });
 $('hm-dash').addEventListener('click', async (e) => {
-  const c = e.target.closest('[data-sku]'); if (c) { openSku(c.dataset.sku); return; }
+  const c = e.target.closest('[data-sku]'); if (c) { openSku(c.dataset.sku, ''); return; }
   const g = e.target.closest('[data-gogroup]'); if (g) { e.preventDefault(); startRecord(GROUPS[g.dataset.gogroup].forms[0]); return; }
   if (e.target.closest('[data-reload]')) { await load(); toast('최신 내용으로 불러왔습니다'); return; }
   if (e.target.id === 'hm-memo-save') {
@@ -3126,11 +3135,12 @@ $('rg-add').addEventListener('click', () => { S.reg.rows.push(newRegRow()); rend
 $('rg-paste-go').addEventListener('click', regPaste);
 $('rg-save').addEventListener('click', regSave);
 document.querySelectorAll('[data-stmode]').forEach((b) => b.addEventListener('click', () => { S.stMode = b.dataset.stmode; try { localStorage.setItem('inv-stmode', S.stMode); } catch (err) { /* 무시 */ } renderStock(); }));
-$('st-cards').addEventListener('click', (e) => { const c = e.target.closest('[data-sku]'); if (c) openSku(c.dataset.sku); });
-$('st-table').addEventListener('click', (e) => { const c = e.target.closest('[data-sku]'); if (c) openSku(c.dataset.sku); });
+$('st-cards').addEventListener('click', (e) => { const c = e.target.closest('[data-sku]'); if (c) openSku(c.dataset.sku, S.stLoc || ''); });
+$('st-table').addEventListener('click', (e) => { const c = e.target.closest('[data-sku]'); if (c) openSku(c.dataset.sku, S.stLoc || ''); });
 $('sk-close').addEventListener('click', closeSku);
 $('skumodal').addEventListener('click', (e) => {
   if (e.target.id === 'skumodal') { closeSku(); return; }
+  if (e.target.closest('[data-skall]')) { e.preventDefault(); openSku(S.skCode, ''); return; }
   const ed = e.target.closest('[data-skedit]'); if (ed) { openSkuEdit(ed.dataset.skedit); return; }
   if (e.target.closest('[data-skeditcancel]')) { $('sk-edit').hidden = true; return; }
   const sv = e.target.closest('[data-sksave]'); if (sv) { saveSkuEdit(sv.dataset.sksave, sv); return; }
