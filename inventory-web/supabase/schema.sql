@@ -150,6 +150,10 @@ begin
     execute format('create policy write_%1$s on %1$I for all using (my_role() in (''owner'',''staff'')) with check (my_role() in (''owner'',''staff''))', t);
   end loop;
 end $$;
+-- 로그인한 사람(authenticated)이 표를 쓸 수 있게 권한을 줌 (실제로 누가 볼 수 있는지는 위의 RLS 규칙이 정함).
+-- Supabase 새 프로젝트에서 '새 표에 API 권한 자동 부여'를 끄고 만들었어도 동작하도록 직접 줌
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
 alter table allowed_users enable row level security;
 drop policy if exists read_allowed on allowed_users;
 create policy read_allowed on allowed_users for select using (my_role() = 'owner' or lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
@@ -217,3 +221,6 @@ on conflict do nothing;
 
 -- 대표님 등록: 따로 할 필요 없음. 프로그램에 처음 로그인한 이메일이 자동으로 대표(owner)가 됩니다.
 -- (Vercel 환경 변수 OWNER_EMAIL 을 넣어 두면 그 이메일만 대표가 됩니다)
+
+-- 함수 실행 권한 (로그인한 사람만)
+grant execute on function my_role(), claim_owner(), rename_sku(text, text), apply_upload(jsonb, jsonb, jsonb, jsonb), delete_batch(text) to authenticated;
