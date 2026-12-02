@@ -19,6 +19,11 @@
 > 직접 만든 Supabase 프로젝트를 쓸 때는 `SUPABASE_URL`, `SUPABASE_ANON_KEY`(공개 키), `POSTGRES_URL` 을 환경 변수로 넣으면 똑같이 동작합니다.
 > ⚠️ `service_role`/secret 키는 화면에 들어가지 않도록 막아 두었습니다.
 
+### 지금 쓰는 설정 (12/2)
+- Vercel 프로젝트 `atgn-inventory` · Production Branch = `claude/fervent-wozniak-wow6ha` (이 줄기에 올리면 자동 배포)
+- Supabase 프로젝트 `atgn-inventory` · 표는 SQL Editor에서 `supabase/schema.sql` 실행으로 만듦 (POSTGRES_URL 없이)
+- 환경 변수: `SUPABASE_URL`, `SUPABASE_ANON_KEY`(publishable), `OWNER_EMAIL`
+
 ### 데이터 옮기기
 1. 예전 재고DB 구글 시트 → **파일 → 다운로드 → Microsoft Excel (.xlsx)**
 2. 새 프로그램 → **엑셀 불러오기/내보내기 → 예전 프로그램(구글 시트)에서 옮겨 오기** → 파일 올리기 → **이대로 옮기기**
