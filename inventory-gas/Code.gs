@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-02.06';
+const APP_VERSION = '2026-12-02.07';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -1103,6 +1103,14 @@ function confMap_() { const c = {}; rows_(TABS.CONF).forEach((r) => { if (str_(r
 function dayShift_(d, n) { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd').slice(0, 10); }
 /** 네이버 API로 받은 주문(API주문 탭)을 원가 관리 시트와 같은 모양의 표로 돌려줌 */
 function readApiOrders_(from, to) {
+  if (sbOn_()) {   // 웹판 연결 모드: 웹판 서버(/api/naver)가 네이버 커머스API에 직접 물어봄
+    const web = String(confMap_().webUrl || '').replace(/\/+$/, '');
+    if (!web) throw new Error('웹판 주소를 아직 모릅니다. 웹판을 한 번 열어 주세요.');
+    const r = UrlFetchApp.fetch(`${web}/api/naver?from=${from}&to=${to}`, { muteHttpExceptions: true });
+    let j = {}; try { j = JSON.parse(r.getContentText('UTF-8')); } catch (e) { j = { ok: false, error: '웹판 서버 응답 ' + r.getResponseCode() }; }
+    if (!j.ok) throw new Error('네이버 API: ' + (j.error || '') + (j.code ? ' (' + j.code + ')' : ''));
+    return { title: '네이버 API', tab: j.tab || '', missing: [], values: j.values || [] };
+  }
   const head = ['상품주문번호', '주문일시', '주문상태', '클레임상태', '배송속성', '상품번호', '상품명', '옵션정보', '수량', '판매자관리코드', '옵션관리코드'];
   const out = [head];
   rows_(TABS.API).forEach((r) => {
@@ -1209,7 +1217,7 @@ function autoNaverTrigger() {
   const c = confMap_(), tz = Session.getScriptTimeZone(), now = new Date(), hour = Number(Utilities.formatDate(now, tz, 'H')), today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
   // 네이버: 켜져 있고 (API 방식이거나) 정한 시각이 지났고 오늘 아직 안 했으면
   const nvOn = c.naverAuto === 'on', nvApi = c.naverSource === 'api';
-  if (nvOn && (nvApi || (hour >= (Number(c.naverAutoHour) || 9) && c.naverAutoRan !== today))) {
+  if (nvOn && ((nvApi && nvTick_()) || (!nvApi && hour >= (Number(c.naverAutoHour) || 9) && c.naverAutoRan !== today))) {
     try { autoNaverShip_({}); if (!nvApi) saveConf({ naverAutoRan: today }); }
     catch (e) { try { saveConf({ naverAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
   }
@@ -1223,6 +1231,7 @@ function autoNaverTrigger() {
   if (sbOn_()) { try { saveConf({ bridgeTick: now_() }); } catch (e) { /* 무시 */ } }
 }
 /** 중국 발주서는 1시간에 한 번만 읽음 (웹판 연결 모드는 5분마다 깨어나므로) */
+function nvTick_() { if (!sbOn_()) return true; const C = CacheService.getScriptCache(); if (C.get('nvTick')) return false; C.put('nvTick', '1', 1700); return true; }
 function poTick_() { if (!sbOn_()) return true; const C = CacheService.getScriptCache(); if (C.get('poTick')) return false; C.put('poTick', '1', 3300); return true; }
 /* ---------- 중국 발주서 시트 '입고' 탭 → 본사창고 입고 ----------
  * 탭 이름이 'YYYY-MM-DD 입고'인 탭만 읽음 (그 날짜 = 입고일). 시작일(기본: 11/27 실사 다음 날)보다 앞 탭은 안 읽음.

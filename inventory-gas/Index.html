@@ -3273,6 +3273,7 @@ $('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') close
 document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!$('modal').hidden) closeModal(''); else if (!$('pmodal').hidden) closeProduct(); else if (!$('skumodal').hidden) closeSku(); else if (!$('regmodal').hidden) closeReg(); else if (!$('delmodal').hidden) closeDelAll(); });
 
 $('up-sheet-go').addEventListener('click', loadNaverSheet);
+window.__app = { loadNaverSheet, state: () => S };   // 웹판(web.js)에서 [네이버 API로 가져오기]가 같은 미리보기를 쓰도록
 /* ---------- 쿠팡 일별 매출장 ---------- */
 const CP_ACCTS = [['hck', '휴책', '쿠팡 휴책'], ['ycu', '유큐어', '쿠팡 유큐어'], ['cpg', '올투게더나우', '']];
 function cpList() { return CP_ACCTS.map(([id, name, loc]) => ({ name, loc, url: norm(($('up-cp-' + id) || {}).value || '') })).filter((x) => x.url); }

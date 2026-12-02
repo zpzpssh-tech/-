@@ -63,11 +63,11 @@
       // 오른쪽 위: 로그인한 이메일 · 로그아웃
       const top = document.getElementById('reload');
       if (top && !document.getElementById('web-me') && !who.open) { const s = document.createElement('span'); s.id = 'web-me'; s.className = 'small muted'; s.style.cssText = 'margin-left:6px;white-space:nowrap'; s.innerHTML = `${who.email.split('@')[0]} · <a href="#" id="web-logout">로그아웃</a>`; top.insertAdjacentElement('afterend', s); s.querySelector('#web-logout').addEventListener('click', async (e) => { e.preventDefault(); await DB.signOut(); location.reload(); }); }
-      // 엑셀 입출고 화면 맨 위: 구글 '자동 처리 담당' 연결 상태 (1분마다 다시 확인)
+      // 엑셀 입출고 화면 위쪽: 구글 '자동 처리 담당' 연결 상태 (1분마다 다시 확인)
       const bridgeBox = async () => {
-        const host = document.querySelector('#v-excel .panel'); if (!host) return;
+        const host = document.querySelector('#v-upload .panel h2'); if (!host) return;   // 엑셀로 한 번에 입출고 (자동 출고 켜고 끄는 화면) 제목 바로 아래
         let el = document.getElementById('web-bridge');
-        if (!el) { el = document.createElement('div'); el.id = 'web-bridge'; el.className = 'banner'; el.style.cssText = 'margin-bottom:10px'; host.insertAdjacentElement('afterbegin', el); }
+        if (!el) { el = document.createElement('div'); el.id = 'web-bridge'; el.className = 'banner'; host.insertAdjacentElement('afterend', el); }
         let st; try { st = await DB.bridgeStatus(); } catch (e) { return; }
         el.className = 'banner ' + (st.alive ? 'info' : 'warn');
         el.innerHTML = st.alive
@@ -75,6 +75,29 @@
           : `⚠️ <b>구글 자동 처리 담당이 연결되지 않았어요</b><br><span class="small">지금은 자동 출고가 예전 구글 시트에 들어가고 웹판 재고는 안 빠집니다. 구글 앱 주소 끝에 <b>?web=connect</b> 를 붙여 열고 Supabase 주소·공개 키를 넣어 [연결]을 눌러 주세요.${st.tick ? ' (마지막 확인 ' + String(st.tick).slice(5, 16) + ')' : ''}</span>`;
       };
       bridgeBox(); setInterval(bridgeBox, 60000);
+      // 네이버 칸: [네이버 API로 가져오기 (테스트)] — 네이버에 직접 물어서 미리보기 (출고 버튼을 누르기 전엔 아무것도 안 바뀜)
+      const nvGo = document.getElementById('up-sheet-go');
+      if (nvGo && !document.getElementById('web-nvapi')) {
+        const b = document.createElement('button'); b.id = 'web-nvapi'; b.className = 'primary'; b.textContent = '네이버 API로 가져오기 (테스트)'; b.style.marginLeft = '6px';
+        const out = document.createElement('div'); out.id = 'web-nvapi-msg'; out.className = 'small'; out.style.cssText = 'margin-top:6px;white-space:pre-wrap';
+        nvGo.insertAdjacentElement('afterend', b); nvGo.closest('.row').insertAdjacentElement('afterend', out);
+        b.addEventListener('click', async () => {
+          b.disabled = true; out.textContent = '네이버에 연결 시험 중…';
+          try {
+            const t = await DB.API.naverTest();
+            if (!t.ok) {
+              out.innerHTML = t.code === 'NO_KEY' ? '⚠️ 네이버 API 키가 아직 없어요. Vercel → Settings → Environment Variables 에 <b>NAVER_CLIENT_ID</b>, <b>NAVER_CLIENT_SECRET</b> 를 넣고 Redeploy 해 주세요.'
+                : `⚠️ 네이버 연결 실패: ${String(t.error || '').replace(/</g, '&lt;')} ${t.code ? '(' + t.code + ')' : ''}<br>이 서버의 바깥 주소(IP): <b>${t.ip || '모름'}</b>`;
+              return;
+            }
+            out.textContent = `✅ 네이버 연결 성공 (서버 IP ${t.ip || '?'}) · 주문을 가져오는 중…`;
+            await window.__app.loadNaverSheet('API'); const S = window.__app.state();
+            if (!(S && S.up && /네이버 API/.test(S.up.file || ''))) { out.textContent = '⚠️ 네이버 연결은 됐는데 주문을 가져오지 못했어요 (위 알림 문구를 알려 주세요)'; return; }
+            out.textContent = `✅ 네이버 API로 ${S.up.rows.length}줄 가져왔어요. 아래 표에서 상품 연결과 수량을 확인하세요. [출고]를 누르기 전에는 재고가 바뀌지 않아요.`;
+          } catch (e) { out.textContent = '⚠️ ' + (e.message || e); }
+          finally { b.disabled = false; }
+        });
+      }
       if (who.role !== 'owner') return;
       const host = document.querySelector('#v-excel .panel'); if (!host || document.getElementById('web-mig')) return;
       const box = document.createElement('div'); box.id = 'web-mig'; box.className = 'banner info'; box.style.cssText = 'display:grid;gap:8px';

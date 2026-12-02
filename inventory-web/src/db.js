@@ -66,6 +66,12 @@
     return { email: ME, role: ROLE };
   }
 
+  // 네이버 오류를 알기 쉽게
+  function naverErr(j) {
+    if (j.code === 'NO_KEY') return '네이버 API 키가 아직 없어요. Vercel → Settings → Environment Variables 에 NAVER_CLIENT_ID, NAVER_CLIENT_SECRET 을 넣고 다시 배포해 주세요.';
+    if (/IP_NOT_ALLOWED/.test(j.code || '')) return '네이버가 이 서버 주소(IP)를 막았어요' + (j.ip ? ` (${j.ip})` : '') + '. 커머스API센터 애플리케이션의 API 호출 IP 설정이 필요해요.';
+    return '네이버 API 오류: ' + (j.error || '') + (j.code ? ` (${j.code})` : '');
+  }
   /* ---------- 구글 '자동 처리 담당'과 주고받기 (설정 표 conf 로) ---------- */
   async function confNow(keys) {
     const rows = await q(sb.from('conf').select('key,value').in('key', keys));
@@ -289,7 +295,15 @@
     applyUpdate: async () => ({ ok: true }),
     bgMaintain: async () => true,
     // 구글 시트 자동 연동(네이버 원가관리·쿠팡 매출장·중국 발주서)은 구글 쪽 '자동 처리 담당'이 맡음 (다음 단계)
-    readNaverSheet: async () => { throw new Error('웹판에서는 네이버 원가관리 시트를 구글 쪽 자동 처리 담당이 읽어서 넣습니다. [지금 실행] 버튼을 쓰거나 주문 엑셀 파일을 올려 주세요.'); },
+    // 'API' = 네이버 커머스API (웹판 서버 /api/naver 가 네이버에 직접 물어봄). 구글 시트 주소는 웹판에서 못 읽음
+    readNaverSheet: async (url, from, to) => {
+      if (url !== 'API') throw new Error('웹판에서는 구글 시트를 직접 못 읽어요. [네이버 API로 가져오기]를 쓰거나 주문 엑셀 파일을 올려 주세요.');
+      const r = await fetch(`/api/naver?from=${encodeURIComponent(from || '')}&to=${encodeURIComponent(to || from || '')}`, { cache: 'no-store' });
+      const j = await r.json().catch(() => ({ ok: false, error: '웹판 서버 응답을 읽지 못했어요 (' + r.status + ')' }));
+      if (!j.ok) throw new Error(naverErr(j));
+      return j;
+    },
+    naverTest: async () => { const r = await fetch('/api/naver?test=1', { cache: 'no-store' }); return r.json().catch(() => ({ ok: false, error: '웹판 서버 응답 없음 (' + r.status + ')' })); },
     readCoupangSheets: async () => { throw new Error('웹판에서는 쿠팡 매출장을 구글 쪽 자동 처리 담당이 읽어서 넣습니다. [지금 실행] 버튼을 쓰거나 엑셀 파일을 올려 주세요.'); },
     readPoSheet: async () => { throw new Error('웹판에서는 중국 발주서 입고 탭을 구글 쪽 자동 처리 담당이 읽어서 넣습니다. [지금 확인] 버튼을 써 주세요.'); },
     // 자동 출고·입고: 실제 실행은 구글 쪽 '자동 처리 담당'(Code.gs 웹판 연결 모드)이 5분마다 설정을 보고 함.
