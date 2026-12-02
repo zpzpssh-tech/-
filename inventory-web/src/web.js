@@ -62,7 +62,7 @@
     ensure().then((who) => {
       // 오른쪽 위: 로그인한 이메일 · 로그아웃
       const top = document.getElementById('reload');
-      if (top && !document.getElementById('web-me')) { const s = document.createElement('span'); s.id = 'web-me'; s.className = 'small muted'; s.style.cssText = 'margin-left:6px;white-space:nowrap'; s.innerHTML = `${who.email.split('@')[0]} · <a href="#" id="web-logout">로그아웃</a>`; top.insertAdjacentElement('afterend', s); s.querySelector('#web-logout').addEventListener('click', async (e) => { e.preventDefault(); await DB.signOut(); location.reload(); }); }
+      if (top && !document.getElementById('web-me') && !who.open) { const s = document.createElement('span'); s.id = 'web-me'; s.className = 'small muted'; s.style.cssText = 'margin-left:6px;white-space:nowrap'; s.innerHTML = `${who.email.split('@')[0]} · <a href="#" id="web-logout">로그아웃</a>`; top.insertAdjacentElement('afterend', s); s.querySelector('#web-logout').addEventListener('click', async (e) => { e.preventDefault(); await DB.signOut(); location.reload(); }); }
       if (who.role !== 'owner') return;
       const host = document.querySelector('#v-excel .panel'); if (!host || document.getElementById('web-mig')) return;
       const box = document.createElement('div'); box.id = 'web-mig'; box.className = 'banner info'; box.style.cssText = 'display:grid;gap:8px';

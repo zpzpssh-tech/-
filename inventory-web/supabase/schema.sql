@@ -133,10 +133,21 @@ alter table orders_done add column if not exists batch text not null default '';
 alter table uploads add column if not exists batch text not null default '';
 create index if not exists orders_done_batch_idx on orders_done (batch);
 
--- ===== 권한: allowed_users 에 있는 이메일만 들어올 수 있음 =====
+-- ===== 로그인 없이 쓰기 (대표님 요청 12/2) =====
+-- app_settings 의 open = 'on' 이면 로그인 안 한 사람도 대표(owner) 권한으로 들어옴.
+-- 다시 로그인을 쓰려면 SQL Editor 에서:  update app_settings set value = 'off' where key = 'open';
+create table if not exists app_settings (key text primary key, value text not null default '');
+insert into app_settings (key, value) values ('open', 'on') on conflict (key) do nothing;
+alter table app_settings enable row level security;
+drop policy if exists read_settings on app_settings;
+create policy read_settings on app_settings for select using (true);
+
+-- ===== 권한: allowed_users 에 있는 이메일만 들어올 수 있음 (로그인 없이 쓰기가 켜져 있으면 누구나 대표) =====
 create or replace function my_role() returns text
 language sql stable security definer set search_path = public as $$
-  select role from allowed_users where lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''));
+  select coalesce(
+    (select role from allowed_users where lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))),
+    (select 'owner'::text from app_settings where key = 'open' and value = 'on'));
 $$;
 
 do $$
@@ -153,7 +164,7 @@ end $$;
 -- 로그인한 사람(authenticated)이 표를 쓸 수 있게 권한을 줌 (실제로 누가 볼 수 있는지는 위의 RLS 규칙이 정함).
 -- Supabase 새 프로젝트에서 '새 표에 API 권한 자동 부여'를 끄고 만들었어도 동작하도록 직접 줌
 grant usage on schema public to anon, authenticated;
-grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;   -- anon = 로그인 안 한 사람 (로그인 없이 쓰기용, 실제 허용은 RLS 규칙이 my_role() 로 정함)
 alter table allowed_users enable row level security;
 drop policy if exists read_allowed on allowed_users;
 create policy read_allowed on allowed_users for select using (my_role() = 'owner' or lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
@@ -223,4 +234,4 @@ on conflict do nothing;
 -- (Vercel 환경 변수 OWNER_EMAIL 을 넣어 두면 그 이메일만 대표가 됩니다)
 
 -- 함수 실행 권한 (로그인한 사람만)
-grant execute on function my_role(), claim_owner(), rename_sku(text, text), apply_upload(jsonb, jsonb, jsonb, jsonb), delete_batch(text) to authenticated;
+grant execute on function my_role(), claim_owner(), rename_sku(text, text), apply_upload(jsonb, jsonb, jsonb, jsonb), delete_batch(text) to anon, authenticated;

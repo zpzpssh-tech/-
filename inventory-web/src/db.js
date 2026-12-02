@@ -55,7 +55,11 @@
   async function signInPw(email, password) { need(); const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw new Error(/invalid/i.test(error.message) ? '이메일 또는 비밀번호가 맞지 않습니다' : error.message); }
   async function signOut() { if (sb) await sb.auth.signOut(); }
   async function whoami() {
-    const s = await session(); if (!s) return null;
+    const s = await session();
+    if (!s) {   // 로그인 안 함: '로그인 없이 쓰기'가 켜져 있으면 대표 권한으로
+      ME = ''; ROLE = (await q(sb.rpc('my_role'))) || null;
+      return ROLE ? { email: '', role: ROLE, open: true } : null;
+    }
     ME = s.user.email || '';
     // 처음 로그인한 사람은 자동으로 대표(owner)가 됨 (아직 아무도 등록돼 있지 않을 때만)
     ROLE = (await q(sb.rpc('claim_owner'))) || null;
