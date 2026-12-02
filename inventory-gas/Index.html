@@ -1157,8 +1157,9 @@ function newId() { return (crypto.randomUUID ? crypto.randomUUID() : Math.random
 // 기록 줄에 ID를 미리 붙여 화면에 넣음 (서버도 같은 ID로 저장)
 // 본사창고는 낱개(1p)로만 셈: 본사에서 나가는 2p 세트는 1p 2개로 (서버 hqPack_와 같은 규칙)
 const HQ_AS = { 'WR01-2P': ['WR01-1P', 2] };
+const hqAs = (sku) => { sku = String(sku || '').toUpperCase(); return HQ_AS[sku] || (/-2P$/.test(sku) && S.skus.has(sku.replace(/-2P$/, '-1P')) ? [sku.replace(/-2P$/, '-1P'), 2] : null); };
 function hqPack(m) {
-  const a = m && m.loc === 'hq' && m.type !== 'adjust' && HQ_AS[String(m.sku || '').toUpperCase()];
+  const a = m && m.loc === 'hq' && m.type !== 'adjust' && hqAs(m.sku);
   if (!a) return m;
   return { ...m, sku: a[0], qty: Number(m.qty) * a[1], price: Number(m.price) ? Number(m.price) / a[1] : m.price, usd: Number(m.usd) ? Number(m.usd) / a[1] : m.usd,
     memo: ((m.memo ? m.memo + ' · ' : '') + m.sku + ' ' + Math.abs(Number(m.qty)) + '세트 → ' + a[0] + ' ' + Math.abs(Number(m.qty) * a[1]) + '개 (본사는 1p로 셈)').slice(0, 300) };
@@ -1303,6 +1304,7 @@ function ledger(win) {
   let start = ''; for (const mv of S.moves) if (mv.loc !== 'pending' && mv.date && (!start || mv.date < start)) start = mv.date;
   const span = start ? Math.round((new Date(today() + 'T12:00:00') - new Date(start + 'T12:00:00')) / 86400000) : win;
   const effWin = Math.max(1, Math.min(win, span));
+  for (const [code, r] of m) { if (!/-1P$/.test(code)) continue; const b = m.get(code.slice(0, -3)), bs = S.skus.get(code.slice(0, -3)); if (b && bs && bs.active === false) r.sold += b.sold || 0; }
   for (const [code, r] of m) {
     const s = S.skus.get(code) || {};
     const lead = Number(s.lead) || 50, safety = Number(s.safety) || 0;
@@ -2385,6 +2387,8 @@ const ecSize = (t) => (String(t || '').match(EC_SIZE) || [])[1] || '';
 const EC_COL = [['블랙', 'BK'], ['검정', 'BK'], ['레드', 'RD'], ['블루', 'BL'], ['화이트', 'WH'], ['아이보리', 'IV'], ['그레이', 'GY'], ['회색', 'GY'], ['핑크', 'PK'], ['스킨', 'SK']];
 const ecCol = (t) => (EC_COL.find(([w]) => String(t).includes(w)) || [])[1] || '';
 const ecTwo = (n) => (/양쪽|양팔|양손|2\s*p/i.test(n) ? 2 : 1);   // 한쪽 단위 상품: 양쪽(2p) = 2개
+// 1p·2p로 나눈 상품이면 포장 그대로 [X-2P ×1 / X-1P ×1] (본사에서 나가면 2p는 1p 2개로 빠짐), 아직 안 나눴으면 [X × 2/1]
+const ecPk = (base, n) => (S.skus.has(base + '-1P') ? [base + (ecTwo(n) === 2 ? '-2P' : '-1P'), 1] : [base, ecTwo(n)]);
 const ecNum = (n, w) => Number((String(n).match(new RegExp('(\\d+)\\s*' + w)) || [])[1]) || 1;
 const ecSide = (t, base) => (/양쪽|좌우|양손|set/i.test(t) ? `${base}-LT+${base}-RT` : /오른/.test(t) ? base + '-RT' : /왼/.test(t) ? base + '-LT' : '');
 // [품목명(ERP)에 이것이 있으면, (품목명, 옵션, 사이즈) → [SKU, 배수]]. 배수 = 주문 1개에 나가는 재고 수 (상품 '세는 단위' 기준)
@@ -2398,11 +2402,13 @@ const EC_RULES = [
   [/TFCC|일자형/i, (n) => [/2\s*p/i.test(n) ? 'WR01-2P' : 'WR01-1P', 1]],
   [/쫀쫀\s*손목|스트랩\s*손목/, (n) => ['WR02-' + (ecCol(n) || 'BK'), 1]],          // 2p 1세트 = 재고 1
   [/꽉쪼아\s*손목/, (n, o) => { const t = n + ' ' + o; return [/양손/.test(t) ? 'WR07-LH+WR07-RH' : /오른/.test(t) ? 'WR07-RH' : /왼/.test(t) ? 'WR07-LH' : '', 1]; }],
-  [/쫀쫀\s*엘보/, (n) => ['EL03', ecTwo(n)]],
-  [/일자\s*엘보/, (n) => ['EL01-' + (ecCol(n) || 'BK'), ecTwo(n)]],
-  [/슬개/, (n) => ['KN01-' + (ecCol(n) || 'BK'), ecTwo(n)]],
-  [/자바라\s*무릎/, (n) => ['KN02', ecTwo(n)]],
-  [/베나\s*니\s*슬리브/, (n, o, z) => ['KN05-' + z, ecTwo(n)]],
+  [/쫀쫀\s*엘보/, (n) => ecPk('EL03', n)],                                 // 1p·2p 포장이 따로 있는 상품 → -1P / -2P
+  [/일자\s*엘보/, (n) => ecPk('EL01-' + (ecCol(n) || 'BK'), n)],
+  [/슬개/, (n) => ecPk('KN01-' + (ecCol(n) || 'BK'), n)],
+  [/자바라\s*무릎/, (n) => ecPk('KN02', n)],
+  [/베나\s*니\s*슬리브/, (n, o, z) => (z ? ecPk('KN05-' + z, n) : ['', 1])],
+  [/마이핏\s*손목/, (n) => ecPk('WR04', n)],
+  [/어깨/, (n) => ecPk('SH01', n)],
   [/코지\s*무릎/, (n, o, z) => ['KN08-' + z, 1]],                                  // 1쌍 = 재고 1
   [/4세대\s*영자/, (n, o, z) => ['KN03-' + (ecCol(n + o) === 'WH' ? 'WH' : 'BK') + '-' + z, ecTwo(n)]],
   [/8세대\s*영자/, (n, o, z) => ['KN04-' + z, ecTwo(n)]],
