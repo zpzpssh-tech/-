@@ -4157,6 +4157,8 @@ function goNewVersion() {
   if (!idleForUpdate()) { clearTimeout(S.newVerT); S.newVerT = setTimeout(goNewVersion, 5000); return; }
   try { localStorage.setItem('inv-just-upd', S.newVer); } catch (e) { /* 무시 */ }
   const url = (S.appUrl || '') + (S.appUrl ? '?view=' + encodeURIComponent(S.view || 'home') : '');
+  // 다시 여는 동안(구글이 프로그램을 새로 띄우는 몇 초) 무슨 일인지 보이게
+  if (document.visibilityState === 'visible') { const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:var(--bg,#fff);color:var(--fg,#222);font:600 16px/1.6 sans-serif;text-align:center'; ov.innerHTML = `새 버전(${esc(S.newVer)})으로 바꾸는 중…<br><span style="font-weight:400;font-size:13px;opacity:.7">구글이 프로그램을 다시 띄우는 3~5초 동안 하얀 화면이 보일 수 있어요</span>`; document.body.appendChild(ov); }
   let moved = false;
   try { if (url) { window.top.location.replace(url); moved = true; } } catch (e) { moved = false; }
   if (!moved) { try { location.reload(); moved = true; } catch (e) { /* 아래 안내로 */ } }
@@ -4170,13 +4172,21 @@ async function watchVersion() {
   try {
     const r = await api('latestVersion');
     if (!r || !r.latest || r.latest === S.pageVer) return;
-    if (r.running === r.latest) { S.newVer = r.latest; goNewVersion(); }
+    if (r.running === r.latest) { S.newVer = r.latest; offerNewVersion(); }
     else if (r.loader) setTimeout(watchVersion, 5000);   // 서버가 새 코드를 받는 중 → 잠시 뒤 다시 확인
   } catch (e) { /* 다음 확인 때 다시 */ }
 }
 setInterval(watchVersion, 30000);
 window.__ver = { check: watchVersion, go: goNewVersion, state: () => ({ pageVer: S.pageVer, newVer: S.newVer }) };   // 시험용
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') watchVersion(); });
+// 새 버전이 준비되면: 다른 창을 보고 있을 때(이 창이 안 보일 때) 조용히 바꿈. 보고 있는 중이면 위에 '지금 적용' 띠만 (갑자기 하얀 화면이 뜨지 않게)
+function offerNewVersion() {
+  if (!S.newVer) return;
+  if (document.visibilityState !== 'visible') { goNewVersion(); return; }
+  const b = $('upd-bar'); b.hidden = false;
+  b.innerHTML = `<span><b>새 버전(${esc(S.newVer)})이 준비됐어요.</b> <span class="small">다른 창을 보는 동안 자동으로 바뀌어요.</span></span><span class="grow"></span><button class="primary sm" data-updnow>지금 적용 (3~5초)</button>`;
+}
+$('upd-bar').addEventListener('click', (e) => { if (e.target.closest('[data-updnow]')) goNewVersion(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') watchVersion(); else if (S.newVer && idleForUpdate()) goNewVersion(); });
 setTimeout(watchVersion, 8000);
 setTimeout(() => { if (S.canWrite) apiRaw('bgMaintain').catch(() => {}); }, 20000);   // 화면이 뜬 뒤 뒤에서 정리
 try { const j = localStorage.getItem('inv-just-upd'); if (j) { localStorage.removeItem('inv-just-upd'); setTimeout(() => toast(`새 버전(${j})으로 바뀌었습니다`), 1500); } } catch (e) { /* 무시 */ }
