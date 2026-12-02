@@ -5,6 +5,17 @@
 // 개인정보(이름·주소·전화)는 돌려주지 않음: 주문번호·상품·옵션·수량·상태·날짜만
 const bcrypt = require('bcryptjs');
 const BASE = 'https://api.commerce.naver.com/external';
+// 고정 IP 중계 서버(라이트세일)를 거쳐서 접속: Vercel 환경 변수 NAVER_PROXY_URL 이 있으면 그 서버로, 없으면 바로
+let PROXY = null;
+const net = (url, opt) => {
+  const p = process.env.NAVER_PROXY_URL;
+  if (!p) return fetch(url, opt);
+  const u = require('undici');
+  if (!PROXY) PROXY = new u.ProxyAgent(p);
+  return u.fetch(url, Object.assign({}, opt, { dispatcher: PROXY })).catch((e) => {
+    throw Object.assign(new Error('고정 IP 중계 서버에 연결하지 못했어요. 라이트세일 서버가 켜져 있는지, 방화벽에 TCP 8888이 열려 있는지, NAVER_PROXY_URL 값이 맞는지 확인해 주세요. (' + ((e.cause && e.cause.message) || e.message) + ')'), { code: 'PROXY' });
+  });
+};
 
 async function token() {
   const id = process.env.NAVER_CLIENT_ID, secret = process.env.NAVER_CLIENT_SECRET;
@@ -12,14 +23,14 @@ async function token() {
   const ts = Date.now();
   const sign = Buffer.from(bcrypt.hashSync(`${id}_${ts}`, secret)).toString('base64');
   const body = new URLSearchParams({ client_id: id, timestamp: String(ts), client_secret_sign: sign, grant_type: 'client_credentials', type: 'SELF' });
-  const r = await fetch(BASE + '/v1/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  const r = await net(BASE + '/v1/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw Object.assign(new Error(j.message || ('토큰 실패 ' + r.status)), { code: j.code || 'TOKEN_' + r.status });
   return j.access_token;
 }
 async function call(tk, method, path, body) {
   for (let i = 0; i < 4; i++) {
-    const r = await fetch(BASE + path, { method, headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const r = await net(BASE + path, { method, headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 700 * (i + 1))); continue; }   // 너무 자주 부르면 잠깐 쉬고 다시
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.message || ('네이버 오류 ' + r.status)), { code: j.code || 'HTTP_' + r.status });
@@ -37,9 +48,10 @@ module.exports = async (req, res) => {
   const q = req.query || {};
   try {
     if (q.test) {
-      let ip = ''; try { ip = (await (await fetch('https://api.ipify.org?format=json')).json()).ip; } catch (e) { /* 몰라도 됨 */ }
-      try { await token(); return res.status(200).json({ ok: true, ip }); }
-      catch (e) { return res.status(200).json({ ok: false, ip, code: e.code || '', error: e.message }); }
+      let ip = ''; try { ip = (await (await net('https://api.ipify.org?format=json')).json()).ip; } catch (e) { /* 몰라도 됨 */ }
+      const via = process.env.NAVER_PROXY_URL ? 'proxy' : 'direct';
+      try { await token(); return res.status(200).json({ ok: true, ip, via }); }
+      catch (e) { return res.status(200).json({ ok: false, ip, via, code: e.code || '', error: e.message }); }
     }
     const day = /^\d{4}-\d{2}-\d{2}$/;
     const from = day.test(q.from || '') ? q.from : kst(Date.now() - 86400e3), to = day.test(q.to || '') ? q.to : kst(Date.now());

@@ -5,7 +5,7 @@
   "functions": {
     "api/naver.js": {
       "maxDuration": 60,
-      "includeFiles": "inventory-web/node_modules/bcryptjs/**"
+      "includeFiles": "inventory-web/node_modules/{bcryptjs,undici}/**"
     }
   }
 }

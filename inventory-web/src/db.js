@@ -69,6 +69,7 @@
   // 네이버 오류를 알기 쉽게
   function naverErr(j) {
     if (j.code === 'NO_KEY') return '네이버 API 키가 아직 없어요. Vercel → Settings → Environment Variables 에 NAVER_CLIENT_ID, NAVER_CLIENT_SECRET 을 넣고 다시 배포해 주세요.';
+    if (j.code === 'PROXY') return j.error;
     if (/IP_NOT_ALLOWED/.test(j.code || '')) return '네이버가 이 서버 주소(IP)를 막았어요' + (j.ip ? ` (${j.ip})` : '') + '. 커머스API센터 애플리케이션의 API 호출 IP 설정이 필요해요.';
     return '네이버 API 오류: ' + (j.error || '') + (j.code ? ` (${j.code})` : '');
   }
