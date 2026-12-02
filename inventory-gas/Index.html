@@ -1304,7 +1304,8 @@ function ledger(win) {
   let start = ''; for (const mv of S.moves) if (mv.loc !== 'pending' && mv.date && (!start || mv.date < start)) start = mv.date;
   const span = start ? Math.round((new Date(today() + 'T12:00:00') - new Date(start + 'T12:00:00')) / 86400000) : win;
   const effWin = Math.max(1, Math.min(win, span));
-  for (const [code, r] of m) { if (!/-1P$/.test(code)) continue; const b = m.get(code.slice(0, -3)), bs = S.skus.get(code.slice(0, -3)); if (b && bs && bs.active === false) r.sold += b.sold || 0; }
+  const CARRY = { 'AC09-S': 'AC09' };   // 나누기 전 판매 기록을 이어 받는 카드 (1P는 자동)
+  for (const [code, r] of m) { const bc = CARRY[code] || (/-1P$/.test(code) ? code.slice(0, -3) : ''); if (!bc) continue; const b = m.get(bc), bs = S.skus.get(bc); if (b && bs && bs.active === false) r.sold += b.sold || 0; }
   for (const [code, r] of m) {
     const s = S.skus.get(code) || {};
     const lead = Number(s.lead) || 50, safety = Number(s.safety) || 0;
@@ -2424,6 +2425,7 @@ const EC_RULES = [
   [/올바른\s*허리/, (n, o, z) => ['WA04-' + z, 1]],
   [/자가\s*발열|발열\s*허리/, (n, o, z) => ['WA11-' + z, 1]],
   [/힐링\s*허그/, () => ['WA07', 1]],
+  [/찜질\s*팩/, (n, o) => [S.skus.has('AC09-S') ? (/큰|대형|빅/.test(n + ' ' + o) ? 'AC09-L' : 'AC09-S') : 'AC09', 1]],   // 찜질팩: 큰·작은 사이즈
 ];
 function ecMatch(name, opt) {
   const n = norm(name), o = norm(opt), rule = EC_RULES.find(([re]) => re.test(n));
