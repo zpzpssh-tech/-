@@ -1,5 +1,11 @@
 {
   "installCommand": "cd inventory-web && npm install --no-audit --no-fund",
   "buildCommand": "node inventory-web/build.js",
-  "outputDirectory": "inventory-web/public"
+  "outputDirectory": "inventory-web/public",
+  "functions": {
+    "api/naver.js": {
+      "maxDuration": 60,
+      "includeFiles": "inventory-web/node_modules/bcryptjs/**"
+    }
+  }
 }
