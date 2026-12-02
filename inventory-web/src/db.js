@@ -51,6 +51,8 @@
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
     if (error) throw new Error(error.message);
   }
+  // 비밀번호 로그인 (메일을 안 기다려도 됨). 사용자는 Supabase → Authentication → Users → Add user 에서 이메일·비밀번호로 만듦
+  async function signInPw(email, password) { need(); const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw new Error(/invalid/i.test(error.message) ? '이메일 또는 비밀번호가 맞지 않습니다' : error.message); }
   async function signOut() { if (sb) await sb.auth.signOut(); }
   async function whoami() {
     const s = await session(); if (!s) return null;
@@ -294,5 +296,5 @@
     return getData();
   }
 
-  window.DB = { API, session, signIn, signOut, whoami, planImport, runImport, ready: !!sb, onAuth: (fn) => sb && sb.auth.onAuthStateChange(fn) };
+  window.DB = { API, session, signIn, signInPw, signOut, whoami, planImport, runImport, ready: !!sb, onAuth: (fn) => sb && sb.auth.onAuthStateChange(fn) };
 })();

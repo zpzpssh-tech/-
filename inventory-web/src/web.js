@@ -39,10 +39,18 @@
       el.innerHTML = `<form style="background:var(--surface,#fff);border:1px solid var(--line,#ddd);border-radius:16px;padding:28px;width:min(360px,92vw);display:grid;gap:12px;box-shadow:0 10px 30px rgba(0,0,0,.08)">
         <b style="font-size:18px">올투게더나우 재고관리</b>
         <span style="font-size:13px;color:var(--muted,#777)">${msg ? msg.replace(/</g, '&lt;') : '등록된 이메일로 로그인 링크를 보내 드립니다. 메일의 링크를 누르면 바로 들어와요.'}</span>
-        ${out ? '<button type="button" id="web-out">다른 이메일로 로그인</button>' : `<input type="email" id="web-email" required placeholder="이메일 주소" style="height:40px;padding:0 12px;border:1px solid var(--line-strong,#ccc);border-radius:10px">
-        <button type="submit" class="primary" style="height:40px">로그인 링크 받기</button>`}<span id="web-msg" style="font-size:13px"></span></form>`;
+        ${out ? '<button type="button" id="web-out">다른 이메일로 로그인</button>' : `<input type="email" id="web-email" required placeholder="이메일 주소" autocomplete="username" style="height:40px;padding:0 12px;border:1px solid var(--line-strong,#ccc);border-radius:10px">
+        <input type="password" id="web-pw" placeholder="비밀번호 (있으면 바로 로그인)" autocomplete="current-password" style="height:40px;padding:0 12px;border:1px solid var(--line-strong,#ccc);border-radius:10px">
+        <button type="submit" class="primary" style="height:40px">로그인</button>
+        <span style="font-size:12px;color:var(--muted,#777)">비밀번호를 비워 두면 이메일로 로그인 링크를 보내 드려요.</span>`}<span id="web-msg" style="font-size:13px"></span></form>`;
       const f = el.querySelector('form');
-      f.addEventListener('submit', async (e) => { e.preventDefault(); const m = el.querySelector('#web-msg'); try { await DB.signIn(el.querySelector('#web-email').value.trim()); m.textContent = '메일을 보냈습니다. 받은편지함에서 링크를 눌러 주세요.'; } catch (err) { m.textContent = '보내지 못했습니다: ' + err.message; } });
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault(); const m = el.querySelector('#web-msg'), email = el.querySelector('#web-email').value.trim(), pw = (el.querySelector('#web-pw') || {}).value || '';
+        try {
+          if (pw) { m.textContent = '로그인 중…'; await DB.signInPw(email, pw); location.replace(location.origin + location.pathname); return; }
+          await DB.signIn(email); m.textContent = '메일을 보냈습니다. 받은편지함에서 링크를 눌러 주세요.';
+        } catch (err) { m.textContent = (pw ? '로그인하지 못했습니다: ' : '보내지 못했습니다: ') + (/rate limit/i.test(err.message) ? '로그인 메일을 너무 자주 보냈습니다 (무료 요금제는 1시간에 몇 통만). 비밀번호로 로그인하거나 잠시 뒤 다시 해 주세요.' : err.message); }
+      });
       const o = el.querySelector('#web-out'); if (o) o.addEventListener('click', async () => { await DB.signOut(); location.reload(); });
     };
     if (document.body) go(); else document.addEventListener('DOMContentLoaded', go);
