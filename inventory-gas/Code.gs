@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-02.04';
+const APP_VERSION = '2026-12-02.05';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -406,9 +406,79 @@ function maintain_() {
   try { ['EC_COM', 'EC_USER', 'EC_KEY', 'EC_TEST'].forEach((k) => { if (P.getProperty(k) !== null) P.deleteProperty(k); }); } catch (e) { /* 이카운트 자동 연동 없앰 → 저장해 둔 키 지움 */ }
   if (ok) P.setProperty('MAINT_VER', MAINT_VER);
 }
+/* ---------- 웹판 연결 ('자동 처리 담당') ----------
+ * 구글 프로그램 주소 끝에 ?web=connect 를 붙여 열면 연결 화면. 연결하면 이 구글 프로그램은 화면 대신
+ * 5분마다 웹판 데이터베이스의 설정을 보고 네이버·쿠팡 자동 출고, 중국 발주서 자동 입고를 대신 해 줌.
+ * 웹판에서 [지금 실행]을 누르면 설정(conf)에 runReq 를 남기고, 여기서 다음 차례(최대 5분)에 처리 → runResult */
+function connectWeb(url, key) {
+  url = String(url || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, ''); key = String(key || '').trim();
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) throw new Error('주소는 https://xxxx.supabase.co 모양이어야 합니다 (Supabase → Project Settings → API 의 Project URL).');
+  if (key.length < 20) throw new Error('공개 키(publishable 또는 anon)를 넣어 주세요.');
+  if (/^sb_secret_|service_role/.test(key)) throw new Error('비밀 키(secret/service_role)는 넣지 마세요. 공개 키(publishable)만 넣으면 됩니다.');
+  const P = PropertiesService.getScriptProperties();
+  P.setProperties({ SB_URL: url, SB_KEY: key, STORE: 'supabase' }); SB_ON = null;
+  try { sbReq_('get', 'conf?select=key&limit=1'); }
+  catch (e) { P.deleteProperty('STORE'); SB_ON = null; throw new Error('웹판 데이터베이스에 연결하지 못했습니다: ' + (e && e.message || e)); }
+  saveConf({ gasUrl: appUrl_(), bridgeAt: now_() });
+  syncAutoTriggers_();
+  return webStatus();
+}
+function disconnectWeb() {
+  PropertiesService.getScriptProperties().deleteProperty('STORE'); SB_ON = null;
+  try { syncAutoTriggers_(); } catch (e) { /* 시트 설정으로 예약 다시 맞추기 실패해도 연결은 끊김 */ }
+  return { on: false };
+}
+function webStatus() {
+  if (!sbOn_()) return { on: false };
+  const c = confMap_(), j = (v) => { try { return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+  return { on: true, url: PropertiesService.getScriptProperties().getProperty('SB_URL'), webUrl: c.webUrl || '', tick: c.bridgeTick || '',
+    naver: c.naverAuto === 'on', coupang: c.coupangAuto === 'on', po: c.poAuto === 'on',
+    logs: { naver: j(c.naverAutoLog), coupang: j(c.coupangAutoLog), po: j(c.poAutoLog), run: j(c.runResult) } };
+}
+/** 웹판의 [지금 실행] 요청 처리 (한 요청은 한 번만) */
+function runWebReq_(c, onlyId) {
+  let q = null; try { q = c.runReq ? JSON.parse(c.runReq) : null; } catch (e) { q = null; }
+  if (!q || !q.id || c.runDone === q.id || (onlyId && onlyId !== q.id)) return null;
+  saveConf({ runDone: q.id });   // 먼저 표시 (오래 걸려도 두 번 안 돌게)
+  let out;
+  try {
+    const res = q.kind === 'po' ? autoPoInbound_() : autoNaverShip_({ kind: q.kind === 'coupang' ? 'coupang' : '', from: q.from || '', to: q.to || '' });
+    out = { id: q.id, at: now_(), kind: q.kind, res };
+  } catch (e) { out = { id: q.id, at: now_(), kind: q.kind, error: String(e && e.message || e) }; }
+  saveConf({ runResult: JSON.stringify(out) });
+  return out;
+}
+const esc_ = (v) => String(v === null || v === undefined ? '' : v).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+function webPage_(e) {
+  const p = (e && e.parameter) || {};
+  if (p.run && sbOn_()) {   // 웹판이 바로 실행을 부탁할 때 (요청 번호가 맞을 때만)
+    let r = null; try { r = runWebReq_(confMap_(), String(p.run)); } catch (err) { r = { error: String(err && err.message || err) }; }
+    return ContentService.createTextOutput(JSON.stringify(r || { skip: true })).setMimeType(ContentService.MimeType.JSON);
+  }
+  const st = (() => { try { return webStatus(); } catch (err) { return { on: true, error: String(err && err.message || err) }; } })();
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+body{font-family:-apple-system,'Malgun Gothic',sans-serif;background:#f5f6f8;margin:0;padding:24px 16px;color:#222}.box{max-width:560px;margin:0 auto;background:#fff;border-radius:14px;padding:22px;box-shadow:0 2px 10px #0001}
+h2{margin:0 0 6px;font-size:20px}p{line-height:1.6;color:#555;font-size:14px}label{display:block;font-size:13px;font-weight:600;margin:14px 0 4px}input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccd;border-radius:8px;font-size:14px}
+button{margin-top:16px;padding:11px 18px;border:0;border-radius:9px;background:#2f6fed;color:#fff;font-size:15px;font-weight:600;cursor:pointer}button.gray{background:#888}.ok{color:#178a3c;font-weight:700}.err{color:#c0392b;white-space:pre-wrap}
+li{font-size:14px;line-height:1.7}a.big{display:inline-block;margin-top:10px;padding:10px 16px;background:#178a3c;color:#fff;border-radius:9px;text-decoration:none;font-weight:600}</style></head><body><div class="box">
+${st.on ? `<h2>✅ 웹판과 연결됨</h2><p>이 구글 프로그램은 이제 <b>자동 처리 담당</b>이에요. 5분마다 웹판 설정을 보고 아래 일을 대신 합니다. 재고 보기·입출고는 웹판에서 하세요.</p>
+<ul><li>네이버 자동 출고: ${st.naver ? '<span class="ok">켜짐</span>' : '꺼짐'}</li><li>쿠팡 자동 출고: ${st.coupang ? '<span class="ok">켜짐</span>' : '꺼짐'}</li><li>중국 발주서 자동 입고: ${st.po ? '<span class="ok">켜짐</span>' : '꺼짐'}</li><li>마지막 확인: ${esc_(st.tick || '아직 없음 (5분 안에 첫 확인)')}</li></ul>
+${st.error ? `<p class="err">${esc_(st.error)}</p>` : ''}${st.webUrl ? `<a class="big" href="${esc_(st.webUrl)}" target="_blank">웹판 열기</a>` : ''}
+<p style="margin-top:22px;font-size:12px">켜고 끄기는 웹판의 엑셀 입출고 화면에서 합니다. 예전 구글 시트 방식으로 되돌리려면 → <button class="gray" onclick="dis()">연결 끊기</button></p>`
+    : `<h2>웹판 연결하기</h2><p>Supabase 주소와 <b>공개 키(publishable)</b>를 넣으면, 이 구글 프로그램이 자동 출고·입고를 웹판 데이터베이스에 바로 기록합니다.<br>찾는 곳: Supabase → <b>Project Settings → API Keys</b> (주소는 <b>Data API</b> 또는 Vercel 환경 변수 SUPABASE_URL 과 같은 값)</p>
+<label>Project URL</label><input id="u" placeholder="https://xxxx.supabase.co"><label>공개 키 (sb_publishable_… 또는 anon)</label><input id="k" placeholder="sb_publishable_..."><button onclick="go()">연결</button>`}
+<p id="msg"></p></div><script>
+function msg(t,c){var m=document.getElementById('msg');m.className=c||'';m.textContent=t;}
+function go(){msg('연결 중…');google.script.run.withSuccessHandler(function(){msg('연결됐어요! 새로고침합니다','ok');setTimeout(function(){location.reload()},1200)}).withFailureHandler(function(e){msg(e.message||e,'err')}).rpc('connectWeb',[document.getElementById('u').value,document.getElementById('k').value]);}
+function dis(){if(!confirm('웹판 연결을 끊고 예전 구글 시트 방식으로 돌아갈까요?'))return;google.script.run.withSuccessHandler(function(){location.reload()}).withFailureHandler(function(e){msg(e.message||e,'err')}).rpc('disconnectWeb',[]);}
+</script></body></html>`;
+  return HtmlService.createHtmlOutput(html).setTitle('올투게더나우 자동 처리 담당').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
 /** 화면이 뜬 뒤에 뒤에서 하는 정리 (화면 여는 속도에 영향 없게) */
-function bgMaintain() { try { pruneOrphanMarks_(); } catch (e) { /* 무시 */ } try { packMove_(); } catch (e) { /* 무시 */ } try { sizeMove_(); } catch (e) { /* 무시 */ } return true; }
-function doGet() {
+function bgMaintain() {
+  if (sbOn_()) return true; try { pruneOrphanMarks_(); } catch (e) { /* 무시 */ } try { packMove_(); } catch (e) { /* 무시 */ } try { sizeMove_(); } catch (e) { /* 무시 */ } return true; }
+function doGet(e) {
+  if (sbOn_() || (e && e.parameter && e.parameter.web === 'connect')) return webPage_(e);   // 웹판 연결 모드: 화면 대신 연결 상태
   try { maintain_(); } catch (e) { /* 정리 실패해도 화면은 열림 (다음에 다시 시도) */ }
   return (loaderMode_() ? HtmlService.createHtmlOutput(L_html()) : HtmlService.createHtmlOutputFromFile('Index'))
     .setTitle('올투게더나우 재고관리')
@@ -455,7 +525,57 @@ function tabOpen_(ss, t) {
   }
   return sh;
 }
+/* ===================== 웹판(Supabase) 저장소 =====================
+ * '자동 처리 담당' 모드(스크립트 속성 STORE = 'supabase'): 구글 시트 대신 웹판 데이터베이스(Supabase)에 읽고 씀.
+ * rows_ · append_ · putRow_ 가 같은 모양(시트 한 줄 = 배열)으로 돌려주므로, 자동 출고·입고 규칙은 그대로 씀.
+ * 웹판이 '로그인 없이 쓰기'(open) 상태라 공개 키(publishable)로 읽고 씀. 주소·키는 스크립트 속성에만 저장 */
+let SB_ON = null; const SB_CACHE = {};
+const sbTab_ = (t) => sbOn_() && !!SB_MAP[sbKeyOf_(t)];   // 웹판으로 옮긴 탭만 (API주문 탭 등은 계속 시트)
+function sbOn_() { if (SB_ON === null) { const P = PropertiesService.getScriptProperties(); SB_ON = P.getProperty('STORE') === 'supabase' && !!P.getProperty('SB_URL') && !!P.getProperty('SB_KEY'); } return SB_ON; }
+function sbReq_(method, path, body, prefer) {
+  const P = PropertiesService.getScriptProperties(), key = P.getProperty('SB_KEY');
+  const r = UrlFetchApp.fetch(P.getProperty('SB_URL').replace(/\/$/, '') + '/rest/v1/' + path, { method, muteHttpExceptions: true, contentType: 'application/json',
+    headers: Object.assign({ apikey: key, Authorization: 'Bearer ' + key }, prefer ? { Prefer: prefer } : {}), payload: body === undefined ? undefined : JSON.stringify(body) });
+  const code = r.getResponseCode(), text = r.getContentText('UTF-8');
+  if (code >= 300) throw new Error('웹판 데이터베이스 오류 (' + code + '): ' + text.slice(0, 200));
+  return text ? JSON.parse(text) : null;
+}
+const KST_ = (t) => { t = str_(t); if (!t) return new Date().toISOString(); if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(t)) return t.replace(' ', 'T') + (t.length === 16 ? ':00' : '') + '+09:00'; return t; };
+const FROM_ISO_ = (t) => { if (!t) return ''; const d = new Date(t); return isNaN(d) ? String(t) : Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss'); };
+// 탭 ↔ 표: [표 이름, 기본 키, 줄→객체, 객체→줄]
+const SB_MAP = {
+  SKU: ['skus', 'code', (r) => ({ code: str_(r[0]).toUpperCase(), name: str_(r[1]), part: str_(r[2]), option: str_(r[3]), safety: num_(r[4]), lead: num_(r[5]) || 50, active: str_(r[6]) !== 'N', updated_at: KST_(r[7]), cost: num_(r[8]), retail: num_(r[9]), wholesale: num_(r[10]), cost_usd: num_(r[11]) }),
+    (o) => [o.code, o.name, o.part, o.option, o.safety, o.lead, o.active === false ? 'N' : 'Y', FROM_ISO_(o.updated_at), o.cost || '', o.retail || '', o.wholesale || '', o.cost_usd || '']],
+  PARTNER: ['partners', 'name', (r) => ({ name: str_(r[0]), basis: str_(r[1]) || '직접입력', memo: str_(r[2]), updated_at: KST_(r[3]) }), (o) => [o.name, o.basis, o.memo, FROM_ISO_(o.updated_at)]],
+  MOVE: ['moves', 'id', (r) => ({ id: str_(r[0]), date: str_(r[1]).slice(0, 10), type: MOVE_CODE[str_(r[2])] || str_(r[2]), loc: LOC_CODE[str_(r[3])] || str_(r[3]), sku: str_(r[4]), qty: num_(r[5]), memo: str_(r[6]), batch: str_(r[7]), batch_label: str_(r[8]), at: KST_(r[9]), by: str_(r[10]), partner: str_(r[11]), price: num_(r[12]), usd: num_(r[13]), fx: num_(r[14]) }),
+    (o) => [o.id, o.date, MOVE_LABEL[o.type] || o.type, LOC_LABEL[o.loc] || o.loc, o.sku, o.qty, o.memo, o.batch, o.batch_label, FROM_ISO_(o.at), o.by, o.partner, o.price || '', o.usd || '', o.fx || '']],
+  MAP: ['maps', 'id', (r) => ({ id: str_(r[0]), key: str_(r[1]), sku: str_(r[2]), mult: num_(r[3]) || 1, updated_at: KST_(r[4]) }), (o) => [o.id, o.key, o.sku, o.mult, FROM_ISO_(o.updated_at)]],
+  RULE: ['rules', 'id', (r) => ({ id: str_(r[0]), name: str_(r[1]), opt: str_(r[2]), sku: str_(r[3]).toUpperCase(), mult: num_(r[4]) || 1, memo: str_(r[5]), updated_at: KST_(r[6]) }), (o) => [o.id, o.name, o.opt, o.sku, o.mult, o.memo, FROM_ISO_(o.updated_at)]],
+  CONF: ['conf', 'key', (r) => ({ key: str_(r[0]), value: String(r[1] === null || r[1] === undefined ? '' : r[1]), updated_at: KST_(r[2]) }), (o) => [o.key, o.value, FROM_ISO_(o.updated_at)]],
+  ORDER: ['orders_done', 'order_key', (r) => ({ order_key: str_(r[0]), day: str_(r[1]).slice(0, 10) || null, file: str_(r[2]), at: KST_(r[3]), batch: str_(r[4]) }), (o) => [o.order_key, o.day || '', o.file, FROM_ISO_(o.at), o.batch || '']],
+  UPLOAD: ['uploads', 'sig', (r) => ({ sig: str_(r[0]), file: str_(r[1]), units: num_(r[2]), at: KST_(r[3]), by: str_(r[4]), batch: str_(r[5]) }), (o) => [o.sig, o.file, o.units, FROM_ISO_(o.at), o.by, o.batch || '']],
+  MEMO: ['memo', 'id', (r) => ({ id: 1, text: str_(r[0]), at: KST_(r[1]), by: str_(r[2]) }), (o) => [o.text, FROM_ISO_(o.at), o.by]],
+  PHOTO: ['photos', 'key', (r) => ({ key: str_(r[0]), name: str_(r[1]), data: String(r[2] || ''), updated_at: KST_(r[3]) }), (o) => [o.key, o.name, o.data, FROM_ISO_(o.updated_at)]],
+  QUOTE: ['quotes', 'no', (r) => { let b = {}; try { b = JSON.parse(String(r[6] || '{}')); } catch (e) { b = {}; } return { no: str_(r[0]), date: str_(r[1]).slice(0, 10) || null, to_name: str_(r[2]), total: num_(r[3]), supply: num_(r[4]), vat: num_(r[5]), body: b, by: str_(r[7]), at: KST_(r[8]) }; },
+    (o) => [o.no, o.date || '', o.to_name, o.total, o.supply, o.vat, typeof o.body === 'string' ? o.body : JSON.stringify(o.body || {}), o.by, FROM_ISO_(o.at)]],
+};
+const sbKeyOf_ = (t) => Object.keys(TABS).find((k) => TABS[k] === t);
+function sbRows_(t) {
+  const k = sbKeyOf_(t), m = SB_MAP[k]; if (!m) return [];
+  if (SB_CACHE[k]) return SB_CACHE[k];
+  const out = [];
+  const ord = k === 'MOVE' ? 'at.asc,id.asc' : m[1] + '.asc';
+  for (let off = 0; ; off += 1000) { const part = sbReq_('get', `${m[0]}?select=*&order=${ord}&limit=1000&offset=${off}`) || []; out.push(...part); if (part.length < 1000) break; }
+  return (SB_CACHE[k] = out.map(m[3]));
+}
+function sbWrite_(t, rows, upsert) {
+  const k = sbKeyOf_(t), m = SB_MAP[k]; if (!m || !rows.length) return;
+  delete SB_CACHE[k];
+  const objs = rows.map(m[2]);
+  for (let i = 0; i < objs.length; i += 500) sbReq_('post', m[0] + (upsert ? '?on_conflict=' + m[1] : ''), objs.slice(i, i + 500), upsert ? 'resolution=merge-duplicates,return=minimal' : 'return=minimal');
+}
 function rows_(t) {
+  if (sbTab_(t)) return sbRows_(t).map((r) => r.slice());
   const sh = tab_(book_(), t);
   const v = sh.getDataRange().getValues();
   if (v.length < 2) return [];
@@ -464,6 +584,7 @@ function rows_(t) {
 }
 function append_(t, rows) {
   if (!rows.length) return;
+  if (sbTab_(t)) { sbWrite_(t, rows, ['SKU', 'PARTNER', 'MAP', 'RULE', 'CONF', 'ORDER', 'UPLOAD', 'MEMO', 'PHOTO', 'QUOTE'].includes(sbKeyOf_(t))); return; }
   const sh = tab_(book_(), t);
   const start = sh.getLastRow() + 1;
   // 줄마다 칸 수가 달라도 저장되게: 제목 칸 수와 가장 긴 줄 중 큰 쪽에 맞춰 빈칸을 채움 (칸 수가 다르면 구글 시트가 거부함)
@@ -488,6 +609,7 @@ function delRows_(sh, rows) {
 }
 const delRow_ = (sh, row) => delRows_(sh, [row]);
 function putRow_(t, rowIndex0, row) {
+  if (sbTab_(t)) { sbWrite_(t, [row], true); return; }   // 웹판: 기본 키로 덮어쓰기
   const r = tab_(book_(), t).getRange(rowIndex0 + 2, 1, 1, row.length);
   r.setNumberFormat('@');
   r.setValues([row.map((c) => (c === null || c === undefined ? '' : String(c)))]);
@@ -730,6 +852,11 @@ function deleteRule(id) {
 /** 홈 화면 메모 (모두가 같이 보는 메모 한 장) */
 /** 설정(회사 정보·도장 등) 저장: 항목별로 고쳐 쓰기 */
 function saveConf(obj) {
+  if (sbOn_()) {   // 웹판 연결 모드: 한 번에 덮어쓰기, 화면 데이터는 안 돌려줌 (화면은 웹판)
+    const at = now_(), add = Object.keys(obj || {}).map((k) => [k, String(obj[k] === null || obj[k] === undefined ? '' : obj[k]), at]);
+    append_(TABS.CONF, add);
+    return true;
+  }
   return withLock_(() => {
     const vals = rows_(TABS.CONF);
     const idx = new Map(vals.map((r, i) => [str_(r[0]), i]));
@@ -1078,6 +1205,7 @@ function autoNaverShip_(opt) {
 }
 /** 시간 트리거가 부르는 함수 (실패해도 기록만 남김) */
 function autoNaverTrigger() {
+  if (sbOn_()) { try { runWebReq_(confMap_()); } catch (e) { /* 결과는 runResult 에 */ } }
   const c = confMap_(), tz = Session.getScriptTimeZone(), now = new Date(), hour = Number(Utilities.formatDate(now, tz, 'H')), today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
   // 네이버: 켜져 있고 (API 방식이거나) 정한 시각이 지났고 오늘 아직 안 했으면
   const nvOn = c.naverAuto === 'on', nvApi = c.naverSource === 'api';
@@ -1086,13 +1214,16 @@ function autoNaverTrigger() {
     catch (e) { try { saveConf({ naverAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
   }
   // 중국 발주서 입고: 켜져 있으면 매번 (새 입고 줄만)
-  if (c.poAuto === 'on') { try { autoPoInbound_(); } catch (e) { try { saveConf({ poAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } } }
+  if (c.poAuto === 'on' && poTick_()) { try { autoPoInbound_(); } catch (e) { try { saveConf({ poAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } } }
   // 쿠팡: 켜져 있고 정한 시각이 지났고 오늘 아직 안 했으면
   if (c.coupangAuto === 'on' && hour >= (Number(c.coupangAutoHour) || 11) && c.coupangAutoRan !== today) {
     try { autoNaverShip_({ kind: 'coupang' }); saveConf({ coupangAutoRan: today }); }
     catch (e) { try { saveConf({ coupangAutoLog: JSON.stringify({ at: now_(), error: String(e && e.message || e) }) }); } catch (e2) { /* 무시 */ } }
   }
+  if (sbOn_()) { try { saveConf({ bridgeTick: now_() }); } catch (e) { /* 무시 */ } }
 }
+/** 중국 발주서는 1시간에 한 번만 읽음 (웹판 연결 모드는 5분마다 깨어나므로) */
+function poTick_() { if (!sbOn_()) return true; const C = CacheService.getScriptCache(); if (C.get('poTick')) return false; C.put('poTick', '1', 3300); return true; }
 /* ---------- 중국 발주서 시트 '입고' 탭 → 본사창고 입고 ----------
  * 탭 이름이 'YYYY-MM-DD 입고'인 탭만 읽음 (그 날짜 = 입고일). 시작일(기본: 11/27 실사 다음 날)보다 앞 탭은 안 읽음.
  * 줄마다 열쇠 'PO-탭이름-줄번호' → 처리주문 탭에 표시해서 같은 줄은 두 번 안 들어감 (기록을 지우면 표시도 풀림) */
@@ -1200,6 +1331,7 @@ function setAutoPo(on) { const ch = { poAuto: on ? 'on' : 'off' }; saveConf(ch);
 /** 자동 출고 예약 맞추기: 네이버·쿠팡 시각마다 autoNaverTrigger 하나씩 (같은 시각이면 하나) */
 function syncAutoTriggers_(changed) {   // changed = 방금 바꾼 설정 (같은 실행 안에서는 시트를 다시 읽으면 예전 값이 나올 수 있어 직접 넘김)
   ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'autoNaverTrigger').forEach((t) => ScriptApp.deleteTrigger(t));
+  if (sbOn_()) { ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyMinutes(5).create(); return; }   // 웹판 연결: 5분마다 설정·[지금 실행] 요청 확인
   const c = Object.assign(confMap_(), changed || {}), hours = new Set();
   if (c.naverAuto === 'on') { if (c.naverSource === 'api') { ScriptApp.newTrigger('autoNaverTrigger').timeBased().everyMinutes(10).create(); return; } hours.add(Number(c.naverAutoHour) || 9); }
   if (c.coupangAuto === 'on') hours.add(Number(c.coupangAutoHour) || 11);

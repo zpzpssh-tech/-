@@ -66,6 +66,42 @@
     return { email: ME, role: ROLE };
   }
 
+  /* ---------- 구글 '자동 처리 담당'과 주고받기 (설정 표 conf 로) ---------- */
+  async function confNow(keys) {
+    const rows = await q(sb.from('conf').select('key,value').in('key', keys));
+    const c = {}; (rows || []).forEach((r) => { c[r.key] = r.value; }); return c;
+  }
+  // 마지막으로 구글 쪽이 확인한 시각이 20분 안이면 '연결됨'
+  const bridgeAlive = (c) => { const t = c.bridgeTick || c.bridgeAt; if (!t) return false; const ms = Date.parse(String(t).replace(' ', 'T') + '+09:00'); return !isNaN(ms) && Date.now() - ms < 20 * 60000; };
+  const NO_BRIDGE = '구글 쪽 자동 처리 담당이 아직 연결되지 않았어요.\n예전 구글 프로그램 주소 끝에 ?web=connect 를 붙여 열고, Supabase 주소와 공개 키를 넣어 [연결]을 눌러 주세요.';
+  async function autoSave(ch, on) {
+    canWrite();
+    await q(sb.from('conf').upsert(Object.keys(ch).map((k) => ({ key: k, value: ch[k], updated_at: nowIso() }))));
+    if (on) { const c = await confNow(['bridgeTick', 'bridgeAt']); if (!bridgeAlive(c)) setTimeout(() => { try { alert('설정은 저장했어요. 다만 ' + NO_BRIDGE); } catch (e) { /* 무시 */ } }, 300); }
+    return getData();
+  }
+  async function runRemote(kind, from, to) {
+    canWrite();
+    const c0 = await confNow(['bridgeTick', 'bridgeAt', 'gasUrl']);
+    if (!bridgeAlive(c0)) throw new Error(NO_BRIDGE);
+    const id = newIdLocal();
+    await q(sb.from('conf').upsert([{ key: 'runReq', value: JSON.stringify({ id, kind, from: from || '', to: to || '', at: nowIso() }), updated_at: nowIso() }]));
+    // 바로 실행 부탁 (구글 프로그램이 '모든 사용자'로 배포돼 있으면 몇 초 안에 끝남. 아니면 다음 5분 확인 때 처리)
+    if (c0.gasUrl) { try { fetch(c0.gasUrl + (c0.gasUrl.includes('?') ? '&' : '?') + 'run=' + encodeURIComponent(id), { mode: 'no-cors' }).catch(() => {}); } catch (e) { /* 무시 */ } }
+    const until = Date.now() + 7 * 60000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const c = await confNow(['runResult']);
+      let r = null; try { r = c.runResult ? JSON.parse(c.runResult) : null; } catch (e) { r = null; }
+      if (r && r.id === id) {
+        if (r.error) throw new Error(r.error);
+        const d = await getData(); d.autoResult = r.res || {}; return d;
+      }
+    }
+    throw new Error('구글 쪽 자동 처리 담당이 7분 안에 답하지 않았어요. 요청은 남아 있어서 곧 처리됩니다. 잠시 후 [업데이트]를 눌러 확인해 주세요.');
+  }
+  const newIdLocal = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2) + Date.now().toString(16)).replace(/-/g, '').slice(0, 13);
+
   /* ---------- 읽기: 예전 getData와 같은 모양 ---------- */
   async function getData() {
     need();
@@ -93,6 +129,8 @@
     d.orderDays = live.reduce((a, o) => { if (o.day) a[o.day] = (a[o.day] || 0) + 1; return a; }, {});
     d.orderBatch = {}; live.forEach((o) => { if (o.batch) d.orderBatch[o.order_key] = o.batch; });
     if (photos) { d.photos = {}; d.photoNames = {}; photos.forEach((p) => { d.photos[p.key] = p.data; d.photoNames[p.key] = p.name; }); }
+    // 구글 '자동 처리 담당' 화면에 [웹판 열기] 버튼이 생기도록 웹판 주소를 적어 둠 (바뀌었을 때만)
+    if (d.canWrite && d.conf.webUrl !== d.appUrl && /^https:/.test(d.appUrl)) sb.from('conf').upsert([{ key: 'webUrl', value: d.appUrl, updated_at: nowIso() }]).then(() => {}, () => {});
     return d;
   }
   // 저장 뒤에는 사진을 빼고 다시 읽음 (빠르게)
@@ -251,15 +289,21 @@
     applyUpdate: async () => ({ ok: true }),
     bgMaintain: async () => true,
     // 구글 시트 자동 연동(네이버 원가관리·쿠팡 매출장·중국 발주서)은 구글 쪽 '자동 처리 담당'이 맡음 (다음 단계)
-    readNaverSheet: async () => { throw new Error('웹판에서는 네이버 원가관리 시트를 구글 쪽 자동 처리 담당이 매일 읽어서 넣습니다 (준비 중). 지금은 주문 엑셀 파일을 올려 주세요.'); },
-    readCoupangSheets: async () => { throw new Error('웹판에서는 쿠팡 매출장을 구글 쪽 자동 처리 담당이 읽어서 넣습니다 (준비 중). 지금은 엑셀 파일을 올려 주세요.'); },
-    readPoSheet: async () => { throw new Error('웹판에서는 중국 발주서 입고 탭을 구글 쪽 자동 처리 담당이 읽어서 넣습니다 (준비 중).'); },
-    runAutoNaver: async () => { throw new Error('자동 출고는 구글 쪽 자동 처리 담당이 실행합니다 (준비 중)'); },
-    runAutoCoupang: async () => { throw new Error('자동 출고는 구글 쪽 자동 처리 담당이 실행합니다 (준비 중)'); },
-    runAutoPo: async () => { throw new Error('자동 입고는 구글 쪽 자동 처리 담당이 실행합니다 (준비 중)'); },
-    setAutoNaver: async () => { throw new Error('자동 출고 설정은 구글 쪽 자동 처리 담당에서 합니다 (준비 중)'); },
-    setAutoCoupang: async () => { throw new Error('자동 출고 설정은 구글 쪽 자동 처리 담당에서 합니다 (준비 중)'); },
-    setAutoPo: async () => { throw new Error('자동 입고 설정은 구글 쪽 자동 처리 담당에서 합니다 (준비 중)'); },
+    readNaverSheet: async () => { throw new Error('웹판에서는 네이버 원가관리 시트를 구글 쪽 자동 처리 담당이 읽어서 넣습니다. [지금 실행] 버튼을 쓰거나 주문 엑셀 파일을 올려 주세요.'); },
+    readCoupangSheets: async () => { throw new Error('웹판에서는 쿠팡 매출장을 구글 쪽 자동 처리 담당이 읽어서 넣습니다. [지금 실행] 버튼을 쓰거나 엑셀 파일을 올려 주세요.'); },
+    readPoSheet: async () => { throw new Error('웹판에서는 중국 발주서 입고 탭을 구글 쪽 자동 처리 담당이 읽어서 넣습니다. [지금 확인] 버튼을 써 주세요.'); },
+    // 자동 출고·입고: 실제 실행은 구글 쪽 '자동 처리 담당'(Code.gs 웹판 연결 모드)이 5분마다 설정을 보고 함.
+    // 여기서는 설정만 저장 / [지금 실행]은 요청(runReq)을 남기고 결과(runResult)가 올 때까지 기다림
+    runAutoNaver: (from, to) => runRemote('naver', from, to),
+    runAutoCoupang: (from, to) => runRemote('coupang', from, to),
+    runAutoPo: () => runRemote('po'),
+    setAutoNaver: async (on, hour, source) => {
+      const c = await confNow(['naverSource']);
+      const src = source === undefined || source === null ? (c.naverSource || '') : (source === 'api' ? 'api' : '');
+      return autoSave({ naverAuto: on ? 'on' : 'off', naverAutoHour: String(Number(hour) || 9), naverSource: src }, on);
+    },
+    setAutoCoupang: (on, hour) => autoSave({ coupangAuto: on ? 'on' : 'off', coupangAutoHour: String(Number(hour) || 11) }, on),
+    setAutoPo: (on) => autoSave({ poAuto: on ? 'on' : 'off' }, on),
     exportSheet: async () => { throw new Error('웹판에서는 [엑셀 받기]로 내려받아 주세요'); },
   };
 
