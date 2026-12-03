@@ -3395,14 +3395,22 @@ $('up-sheetbox').addEventListener('click', async (e) => {
     const isApi = (S.conf || {}).naverSource === 'api';
     if (on && !isApi && !(S.conf || {}).naverSheet) { toast('먼저 시트 주소를 넣고 [시트에서 가져오기]를 한 번 해 주세요'); return; }
     e.target.disabled = true;
-    try { applyData(await api('setAutoNaver', on, hour, isApi ? 'api' : '')); toast(on ? (isApi ? '10분마다 네이버 API로 받은 주문을 자동으로 뺍니다' : `매일 ${hour}시에 어제 주문을 자동으로 뺍니다`) : '자동 출고를 껐습니다'); } catch (err) { writeFail(err); } finally { e.target.disabled = false; }
+    try { applyData(await api('setAutoNaver', on, hour, isApi ? 'api' : '')); toast(on ? (isApi ? '30분마다 네이버 API로 주문을 확인해서 자동으로 뺍니다' : `매일 ${hour}시에 어제 주문을 자동으로 뺍니다`) : '자동 출고를 껐습니다'); } catch (err) { writeFail(err); } finally { e.target.disabled = false; }
+  }
+  const basisBtn = e.target.closest('[data-basis]');
+  if (basisBtn) {
+    if (!guard()) return;
+    const b = basisBtn.dataset.basis === 'order' ? 'order' : 'ship';
+    if (((S.conf || {}).naverBasis || 'ship') === b) return;
+    try { applyData(await api('saveConf', { naverBasis: b })); renderAutoBox && renderAutoBox(); toast(b === 'order' ? '이제 결제일 기준으로 뺍니다 (발송 전에 취소되면 자동으로 되돌림)' : '이제 발송일 기준으로 뺍니다 (창고에서 나갈 때)'); } catch (err) { writeFail(err); }
+    return;
   }
   const srcBtn = e.target.closest('[data-src]');
   if (srcBtn) {
     if (!guard()) return;
     const src = srcBtn.dataset.src, c = S.conf || {};
     if ((c.naverSource || '') === src) return;
-    try { applyData(await api('setAutoNaver', c.naverAuto === 'on', Number(c.naverAutoHour) || 9, src)); toast(src === 'api' ? '이제 네이버 API로 받은 주문을 씁니다 (원가 관리 시트는 읽지 않음)' : '다시 원가 관리 시트를 매일 읽습니다'); } catch (err) { writeFail(err); }
+    try { applyData(await api('setAutoNaver', c.naverAuto === 'on', Number(c.naverAutoHour) || 9, src)); toast(src === 'api' ? '이제 네이버 API로 30분마다 주문을 확인합니다 (원가 관리 시트는 읽지 않음)' : '다시 원가 관리 시트를 매일 읽습니다'); } catch (err) { writeFail(err); }
   }
   if (e.target.id === 'up-auto-run') {
     if (!guard()) return;
@@ -3437,14 +3445,17 @@ function renderAutoBox() {
   const pushAge = push && push.at ? (Date.now() - new Date(String(push.at).replace(' ', 'T') + '+09:00').getTime()) / 60000 : Infinity;
   const box = $('up-auto');
   if (box) {
-    // 네이버 API 방식은 보류 (구글 시트 방식으로 진행). 혹시 API로 설정돼 있을 때만 고르는 버튼을 보여줌
-    const srcRow = !isApi ? '' : `<span class="small"><b>가져오는 곳</b></span>
+    // 가져오는 곳: 원가 관리 시트(매일 한 번) / 네이버 API(30분마다, 웹판 서버가 고정 IP로 네이버에 직접 물어봄)
+    const basis = c.naverBasis === 'order' ? 'order' : 'ship';
+    const srcRow = `<span class="small"><b>가져오는 곳</b></span>
       <button type="button" class="chip" data-src="" aria-pressed="${!isApi}">원가 관리 시트 (매일)</button>
-      <button type="button" class="chip" data-src="api" aria-pressed="${isApi}">네이버 API (10분마다)</button>
-      ${isApi ? `<span class="small" style="flex-basis:100%">${push ? `주문 수집 프로그램 마지막 연락: <b>${esc(String(push.at).slice(5, 16))}</b> · 새로 받은 주문 ${fmt(push.count || 0)}건` + (pushAge > 40 ? ' · <b style="color:var(--bad)">40분 넘게 연락이 없습니다 (클라우드 PC·수집 프로그램 확인)</b>' : '') : '<b>아직 주문 수집 프로그램에서 받은 주문이 없습니다</b> (설치 후 10분 안에 들어옵니다)'}</span>` : ''}
+      <button type="button" class="chip" data-src="api" aria-pressed="${isApi}">네이버 API (30분마다)</button>
+      ${isApi ? `<span class="small" style="margin-left:10px"><b>기준</b></span>
+      <button type="button" class="chip" data-basis="ship" aria-pressed="${basis === 'ship'}">발송일 (창고에서 나갈 때)</button>
+      <button type="button" class="chip" data-basis="order" aria-pressed="${basis === 'order'}">결제일 (주문 들어올 때)</button>` : ''}
       <span style="flex-basis:100%;height:0"></span>`;
     const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 실행 실패: ${esc(L.error)}</span>` : `마지막 자동 실행 ${esc((L.at || '').slice(5, 16))} · ${md(L.from)}${L.to !== L.from ? '~' + md(L.to) : ''} 주문 <b>${fmt(L.units || 0)}개</b> 출고${L.pendingCount ? ` · <b style="color:var(--warn)">확인 필요 ${L.pendingCount}건</b>` : ''}`) : '아직 자동 실행 기록이 없습니다';
-    box.innerHTML = srcRow + `<b>${isApi ? '자동 출고' : '매일 자동 출고'}</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? (isApi ? '켜짐 · 10분마다' : `켜짐 · 매일 ${hour}시`) : '꺼짐'}</span>
+    box.innerHTML = srcRow + `<b>${isApi ? '자동 출고' : '매일 자동 출고'}</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? (isApi ? '켜짐 · 30분마다' : `켜짐 · 매일 ${hour}시`) : '꺼짐'}</span>
       <select id="up-auto-hour" style="height:30px"${isApi ? ' hidden' : ''}>${[6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map((h) => `<option value="${h}"${h === hour ? ' selected' : ''}>매일 ${h}시</option>`).join('')}</select>
       <button class="sm ${on ? '' : 'primary'}" id="up-auto-toggle">${on ? '자동 출고 끄기' : isApi ? '자동 출고 켜기' : '매일 자동 출고 켜기'}</button>
       <button class="sm" id="up-auto-run" title="마지막으로 처리한 날 다음날부터 어제까지 지금 바로 처리">지금 실행</button>
@@ -3454,7 +3465,7 @@ function renderAutoBox() {
   const hb = $('hm-auto');
   if (hb) {
     const n = L && !L.error ? L.pendingCount || 0 : 0;
-    const silent = isApi && on && push && pushAge > 40;
+    const silent = false;   // 예전 PC 수집 프로그램 연락 확인 (이제 웹판 서버가 직접 물어봐서 필요 없음)
     hb.hidden = !(n || (L && L.error) || silent);
     if (silent && !(L && L.error) && !n) { hb.innerHTML = `<div class="banner">네이버 주문 수집 프로그램(클라우드 PC)이 <b>${Math.round(pushAge)}분째</b> 연락이 없습니다. 클라우드 PC가 켜져 있는지 확인해 주세요.</div>`; return; }
     hb.innerHTML = (L && L.error ? `<div class="banner">네이버 자동 출고가 실패했습니다: ${esc(L.error)} <a href="#upload">확인하기</a></div>`

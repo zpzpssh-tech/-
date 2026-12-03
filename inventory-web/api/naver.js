@@ -55,6 +55,7 @@ module.exports = async (req, res) => {
     }
     const day = /^\d{4}-\d{2}-\d{2}$/;
     const from = day.test(q.from || '') ? q.from : kst(Date.now() - 86400e3), to = day.test(q.to || '') ? q.to : kst(Date.now());
+    const byOrder = q.basis === 'order';   // 기준: 발송일(기본) / 결제일
     const tk = await token();
     // 1) 기간 안에 상태가 바뀐 상품주문번호 모으기 (네이버는 한 번에 24시간까지) — 발송 뒤 배송완료·구매확정으로 바뀐 것도 잡히게 끝은 지금까지
     const ids = new Set();
@@ -76,21 +77,23 @@ module.exports = async (req, res) => {
       t = t2 + 1;
     }
     // 2) 상세 (300개씩)
-    const head = ['상품주문번호', '발송처리일', '주문일시', '주문상태', '클레임상태', '배송속성', '상품번호', '상품명', '옵션정보', '수량', '판매자관리코드', '옵션관리코드'];
+    const head = ['상품주문번호', byOrder ? '결제일' : '발송처리일', '주문일시', '주문상태', '클레임상태', '배송속성', '상품번호', '상품명', '옵션정보', '수량', '판매자관리코드', '옵션관리코드'];
     const rows = [];
     const list = [...ids];
     for (let i = 0; i < list.length; i += 300) {
       const j = await call(tk, 'POST', '/v1/pay-order/seller/product-orders/query', { productOrderIds: list.slice(i, i + 300) });
       (j.data || []).forEach((x) => {
         const po = x.productOrder || {}, o = x.order || {}, dv = x.delivery || {};
-        const send = dv.sendDate ? kst(dv.sendDate) : '';
-        if (!send || send < from || send > to) return;   // 이 기간에 발송된 것만 (아직 발송 안 한 주문은 다음에)
-        rows.push([String(po.productOrderId || ''), send, o.orderDate ? kst(o.orderDate) : '', STATUS[po.productOrderStatus] || po.productOrderStatus || '', CLAIM[po.claimStatus] || po.claimStatus || '',
+        // 발송일 기준: 이 기간에 발송된 것만 (아직 안 보낸 주문은 보낸 뒤에) · 결제일 기준: 이 기간에 결제된 것 (입금 대기는 뺌)
+        const pay = o.paymentDate ? kst(o.paymentDate) : '';
+        const day = byOrder ? (po.productOrderStatus === 'PAYMENT_WAITING' ? '' : pay) : (dv.sendDate ? kst(dv.sendDate) : '');
+        if (!day || day < from || day > to) return;
+        rows.push([String(po.productOrderId || ''), day, o.orderDate ? kst(o.orderDate) : '', STATUS[po.productOrderStatus] || po.productOrderStatus || '', CLAIM[po.claimStatus] || po.claimStatus || '',
           ATTR[po.deliveryAttributeType] || po.deliveryAttributeType || '', String(po.productId || ''), po.productName || '', po.productOption || '', Number(po.quantity) || 0, po.sellerProductCode || '', po.optionManageCode || '']);
       });
     }
     rows.sort((a, b) => a[1].localeCompare(b[1]));
-    return res.status(200).json({ ok: true, from, to, title: '네이버 API', tab: from === to ? from : from + '~' + to, missing: [], values: [head, ...rows] });
+    return res.status(200).json({ ok: true, basis: byOrder ? 'order' : 'ship', from, to, title: '네이버 API', tab: from === to ? from : from + '~' + to, missing: [], values: [head, ...rows] });
   } catch (e) {
     return res.status(200).json({ ok: false, code: e.code || '', error: e.message });
   }

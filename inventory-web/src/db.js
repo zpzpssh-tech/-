@@ -85,7 +85,7 @@
     canWrite();
     await q(sb.from('conf').upsert(Object.keys(ch).map((k) => ({ key: k, value: ch[k], updated_at: nowIso() }))));
     if (on) { const c = await confNow(['bridgeTick', 'bridgeAt']); if (!bridgeAlive(c)) setTimeout(() => { try { alert('설정은 저장했어요. 다만 ' + NO_BRIDGE); } catch (e) { /* 무시 */ } }, 300); }
-    return getData();
+    return FASTMODE ? { fast: true } : getData();
   }
   async function runRemote(kind, from, to) {
     canWrite();
@@ -284,7 +284,7 @@
     },
     // 빠른 저장(화면이 먼저 바꾸고 뒤에서 저장): 저장만 하고 전체 데이터는 다시 안 읽음
     runFast: async (name, args) => {
-      const FAST = ['saveSkus', 'deleteSku', 'deleteBatch', 'savePartner', 'deletePartner', 'saveRules', 'deleteRule', 'saveMaps', 'deleteMap', 'saveConf', 'deleteConf', 'saveQuote', 'deleteQuote', 'saveMemo', 'applyUpload', 'editSku', 'deleteAllSkus', 'addMoves'];
+      const FAST = ['saveSkus', 'deleteSku', 'deleteBatch', 'savePartner', 'deletePartner', 'saveRules', 'deleteRule', 'saveMaps', 'deleteMap', 'saveConf', 'deleteConf', 'saveQuote', 'deleteQuote', 'saveMemo', 'applyUpload', 'editSku', 'deleteAllSkus', 'addMoves', 'setAutoNaver', 'setAutoCoupang', 'setAutoPo'];
       if (!FAST.includes(name)) throw new Error('빠른 저장을 지원하지 않는 기능: ' + name);
       FASTMODE = true; try { await API[name](...(args || [])); } finally { FASTMODE = false; }
       return { ok: true };
@@ -299,7 +299,8 @@
     // 'API' = 네이버 커머스API (웹판 서버 /api/naver 가 네이버에 직접 물어봄). 구글 시트 주소는 웹판에서 못 읽음
     readNaverSheet: async (url, from, to) => {
       if (url !== 'API') throw new Error('웹판에서는 구글 시트를 직접 못 읽어요. [네이버 API로 가져오기]를 쓰거나 주문 엑셀 파일을 올려 주세요.');
-      const r = await fetch(`/api/naver?from=${encodeURIComponent(from || '')}&to=${encodeURIComponent(to || from || '')}`, { cache: 'no-store' });
+      const basis = (await confNow(['naverBasis'])).naverBasis === 'order' ? 'order' : 'ship';
+      const r = await fetch(`/api/naver?from=${encodeURIComponent(from || '')}&to=${encodeURIComponent(to || from || '')}&basis=${basis}`, { cache: 'no-store' });
       const j = await r.json().catch(() => ({ ok: false, error: '웹판 서버 응답을 읽지 못했어요 (' + r.status + ')' }));
       if (!j.ok) throw new Error(naverErr(j));
       return j;
