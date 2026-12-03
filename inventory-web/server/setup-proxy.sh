@@ -8,6 +8,7 @@ apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tinyproxy curl >/dev/null
 CONF=/etc/tinyproxy/tinyproxy.conf
 PASS_FILE=/etc/tinyproxy/.atgn-pass
+if [ "${1:-}" = "newpass" ]; then rm -f "$PASS_FILE"; fi
 if [ -s "$PASS_FILE" ]; then PASS=$(cat "$PASS_FILE"); else PASS=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 28); echo "$PASS" > "$PASS_FILE"; chmod 600 "$PASS_FILE"; fi
 cat > /etc/tinyproxy/filter <<'F'
 ^api\.commerce\.naver\.com$
@@ -38,14 +39,14 @@ IP=$(curl -s --max-time 10 https://api.ipify.org || true)
 TEST=$(curl -s --max-time 10 -x "http://atgn:$PASS@127.0.0.1:8888" https://api.ipify.org || true)
 echo
 echo "=============================================================="
-if [ -n "$TEST" ]; then echo " ✅ 설치 완료"; else echo " ⚠️ 설치는 됐는데 자체 확인이 안 됐어요. 이 화면을 캡처해서 보내 주세요"; fi
+if [ -n "$TEST" ]; then echo " OK - install complete (설치 완료)"; else echo " WARNING - self test failed (자체 확인 실패: 화면을 보내 주세요)"; fi
 echo
-echo " 1) 네이버 커머스API센터 'API 호출 IP' 에 넣을 주소:"
+echo " 1) NAVER API IP (네이버 커머스API센터 API 호출 IP):"
 echo "      $IP"
 echo
-echo " 2) Vercel 환경 변수 NAVER_PROXY_URL 값 (아래 한 줄 전체를 복사):"
+echo " 2) Vercel NAVER_PROXY_URL (아래 한 줄 전체 복사):"
 echo "      http://atgn:$PASS@$IP:8888"
 echo
-echo " ※ 2번 값은 비밀번호가 들어 있어요. 채팅·카톡에 붙여 넣지 마세요."
-echo " ※ 라이트세일 → 네트워킹 → 방화벽(IPv4)에 '사용자 지정 TCP 8888' 규칙을 추가해야 연결돼요."
+echo " * Do NOT share line 2 (비밀번호 포함: 채팅·카톡·캡처 금지)"
+echo " * Lightsail firewall: allow TCP 8888 from any IP (방화벽 TCP 8888 열기)"
 echo "=============================================================="
