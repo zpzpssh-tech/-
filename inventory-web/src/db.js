@@ -299,7 +299,7 @@
     // 'API' = 네이버 커머스API (웹판 서버 /api/naver 가 네이버에 직접 물어봄). 구글 시트 주소는 웹판에서 못 읽음
     readNaverSheet: async (url, from, to) => {
       if (url !== 'API') throw new Error('웹판에서는 구글 시트를 직접 못 읽어요. [네이버 API로 가져오기]를 쓰거나 주문 엑셀 파일을 올려 주세요.');
-      const basis = (await confNow(['naverBasis'])).naverBasis === 'order' ? 'order' : 'ship';
+      const basis = (await confNow(['naverBasis'])).naverBasis === 'ship' ? 'ship' : 'order';
       const r = await fetch(`/api/naver?from=${encodeURIComponent(from || '')}&to=${encodeURIComponent(to || from || '')}&basis=${basis}`, { cache: 'no-store' });
       const j = await r.json().catch(() => ({ ok: false, error: '웹판 서버 응답을 읽지 못했어요 (' + r.status + ')' }));
       if (!j.ok) throw new Error(naverErr(j));

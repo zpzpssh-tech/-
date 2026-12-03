@@ -55,7 +55,7 @@ module.exports = async (req, res) => {
     }
     const day = /^\d{4}-\d{2}-\d{2}$/;
     const from = day.test(q.from || '') ? q.from : kst(Date.now() - 86400e3), to = day.test(q.to || '') ? q.to : kst(Date.now());
-    const byOrder = q.basis === 'order';   // 기준: 발송일(기본) / 결제일
+    const byOrder = q.basis !== 'ship';   // 기준: 결제일(기본, 판매관리 결제일과 같음) / 발송일
     const tk = await token();
     // 1) 기간 안에 상태가 바뀐 상품주문번호 모으기 (네이버는 한 번에 24시간까지) — 발송 뒤 배송완료·구매확정으로 바뀐 것도 잡히게 끝은 지금까지
     const ids = new Set();

@@ -57,7 +57,7 @@ const MOVE_CODE = rev_(MOVE_LABEL), LOC_CODE = rev_(LOC_LABEL);
  * 프로그램 안의 [업데이트] 버튼을 누르면 GitHub에 올라간 최신 코드를 받아 이 프로젝트에 덮어쓰고 새 버전으로 배포합니다.
  * (코드를 직접 복사·붙여넣기 할 필요 없음)
  * 처음 한 번: https://script.google.com/home/usersettings 에서 'Google Apps Script API'를 '사용'으로 켜 두어야 합니다. */
-const APP_VERSION = '2026-12-03.01';
+const APP_VERSION = '2026-12-03.02';
 const UPDATE_SRC = 'https://raw.githubusercontent.com/zpzpssh-tech/-/refs/heads/claude/fervent-wozniak-wow6ha/inventory-gas/';
 function updateSrc_() { try { return PropertiesService.getScriptProperties().getProperty('UPDATE_SRC') || UPDATE_SRC; } catch (e) { return UPDATE_SRC; } }
 function fetchText_(name) {
@@ -1104,7 +1104,7 @@ function dayShift_(d, n) { const x = new Date(d + 'T12:00:00'); x.setDate(x.getD
 /** 네이버 API로 받은 주문(API주문 탭)을 원가 관리 시트와 같은 모양의 표로 돌려줌 */
 function readApiOrders_(from, to) {
   if (sbOn_()) {   // 웹판 연결 모드: 웹판 서버(/api/naver)가 네이버 커머스API에 직접 물어봄
-    const cf = confMap_(), web = String(cf.webUrl || '').replace(/\/+$/, ''), basis = cf.naverBasis === 'order' ? 'order' : 'ship';
+    const cf = confMap_(), web = String(cf.webUrl || '').replace(/\/+$/, ''), basis = cf.naverBasis === 'ship' ? 'ship' : 'order';
     if (!web) throw new Error('웹판 주소를 아직 모릅니다. 웹판을 한 번 열어 주세요.');
     const r = UrlFetchApp.fetch(`${web}/api/naver?from=${from}&to=${to}&basis=${basis}`, { muteHttpExceptions: true });
     let j = {}; try { j = JSON.parse(r.getContentText('UTF-8')); } catch (e) { j = { ok: false, error: '웹판 서버 응답 ' + r.getResponseCode() }; }

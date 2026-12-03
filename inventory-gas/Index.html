@@ -3401,7 +3401,7 @@ $('up-sheetbox').addEventListener('click', async (e) => {
   if (basisBtn) {
     if (!guard()) return;
     const b = basisBtn.dataset.basis === 'order' ? 'order' : 'ship';
-    if (((S.conf || {}).naverBasis || 'ship') === b) return;
+    if (((S.conf || {}).naverBasis === 'ship' ? 'ship' : 'order') === b) return;
     try { applyData(await api('saveConf', { naverBasis: b })); renderAutoBox && renderAutoBox(); toast(b === 'order' ? '이제 결제일 기준으로 뺍니다 (발송 전에 취소되면 자동으로 되돌림)' : '이제 발송일 기준으로 뺍니다 (창고에서 나갈 때)'); } catch (err) { writeFail(err); }
     return;
   }
@@ -3446,13 +3446,13 @@ function renderAutoBox() {
   const box = $('up-auto');
   if (box) {
     // 가져오는 곳: 원가 관리 시트(매일 한 번) / 네이버 API(30분마다, 웹판 서버가 고정 IP로 네이버에 직접 물어봄)
-    const basis = c.naverBasis === 'order' ? 'order' : 'ship';
+    const basis = c.naverBasis === 'ship' ? 'ship' : 'order';   // 기본 = 결제일 (판매관리 결제일 기준)
     const srcRow = `<span class="small"><b>가져오는 곳</b></span>
       <button type="button" class="chip" data-src="" aria-pressed="${!isApi}">원가 관리 시트 (매일)</button>
       <button type="button" class="chip" data-src="api" aria-pressed="${isApi}">네이버 API (30분마다)</button>
       ${isApi ? `<span class="small" style="margin-left:10px"><b>기준</b></span>
-      <button type="button" class="chip" data-basis="ship" aria-pressed="${basis === 'ship'}">발송일 (창고에서 나갈 때)</button>
-      <button type="button" class="chip" data-basis="order" aria-pressed="${basis === 'order'}">결제일 (주문 들어올 때)</button>` : ''}
+      <button type="button" class="chip" data-basis="order" aria-pressed="${basis === 'order'}">결제일 (판매관리 기준)</button>
+      <button type="button" class="chip" data-basis="ship" aria-pressed="${basis === 'ship'}">발송일 (창고에서 나갈 때)</button>` : ''}
       <span style="flex-basis:100%;height:0"></span>`;
     const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 실행 실패: ${esc(L.error)}</span>` : `마지막 자동 실행 ${esc((L.at || '').slice(5, 16))} · ${md(L.from)}${L.to !== L.from ? '~' + md(L.to) : ''} 주문 <b>${fmt(L.units || 0)}개</b> 출고${L.pendingCount ? ` · <b style="color:var(--warn)">확인 필요 ${L.pendingCount}건</b>` : ''}`) : '아직 자동 실행 기록이 없습니다';
     box.innerHTML = srcRow + `<b>${isApi ? '자동 출고' : '매일 자동 출고'}</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? (isApi ? '켜짐 · 30분마다' : `켜짐 · 매일 ${hour}시`) : '꺼짐'}</span>
