@@ -6,6 +6,10 @@
     "api/naver.js": {
       "maxDuration": 60,
       "includeFiles": "inventory-web/node_modules/{bcryptjs,undici}/**"
+    },
+    "api/coupang.js": {
+      "maxDuration": 60,
+      "includeFiles": "inventory-web/node_modules/undici/**"
     }
   }
 }

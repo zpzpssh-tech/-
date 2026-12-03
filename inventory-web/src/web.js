@@ -75,6 +75,32 @@
           : `⚠️ <b>구글 자동 처리 담당이 연결되지 않았어요</b><br><span class="small">지금은 자동 출고가 예전 구글 시트에 들어가고 웹판 재고는 안 빠집니다. 구글 앱 주소 끝에 <b>?web=connect</b> 를 붙여 열고 Supabase 주소·공개 키를 넣어 [연결]을 눌러 주세요.${st.tick ? ' (마지막 확인 ' + String(st.tick).slice(5, 16) + ')' : ''}</span>`;
       };
       bridgeBox(); setInterval(bridgeBox, 60000);
+      // 쿠팡 칸: [쿠팡 API로 가져오기 (테스트)] — 쿠팡 WING에 직접 물어서 미리보기
+      const cpGo = document.getElementById('up-cp-go');
+      if (cpGo && !document.getElementById('web-cpapi')) {
+        const b = document.createElement('button'); b.id = 'web-cpapi'; b.className = 'primary'; b.textContent = '쿠팡 API로 가져오기 (테스트)'; b.style.marginLeft = '6px';
+        const out = document.createElement('div'); out.id = 'web-cpapi-msg'; out.className = 'small'; out.style.cssText = 'margin-top:6px;white-space:pre-wrap';
+        cpGo.insertAdjacentElement('afterend', b); cpGo.closest('.row').insertAdjacentElement('afterend', out);
+        const esc = (t) => String(t || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+        b.addEventListener('click', async () => {
+          b.disabled = true; out.textContent = '쿠팡에 연결 시험 중…';
+          try {
+            const t = await (await fetch('/api/coupang?test=1', { cache: 'no-store' })).json().catch(() => ({ ok: false, accounts: [] }));
+            const acc = (t.accounts || []).map((x) => x.ok ? `✅ ${x.name}` : x.code === 'NO_KEY' ? `– ${x.name} (키 없음)` : `⚠️ ${x.name}: ${esc(x.error)} ${x.code ? '(' + esc(x.code) + ')' : ''}`).join('<br>');
+            if (!t.ok) { out.innerHTML = `⚠️ 쿠팡 연결 실패 · 서버 IP <b>${esc(t.ip || '모름')}</b><br>${acc || '웹판 서버 응답이 없어요'}`; return; }
+            const day = document.getElementById('up-cp-day').value || '', d2 = document.getElementById('up-cp-day2').value || day;
+            out.innerHTML = `${acc}<br>판매 내역을 가져오는 중…`;
+            const r = await (await fetch(`/api/coupang?from=${encodeURIComponent(day)}&to=${encodeURIComponent(d2 >= day ? d2 : day)}`, { cache: 'no-store' })).json();
+            if (!r.ok) { out.innerHTML = `${acc}<br>⚠️ ${esc(r.error)}`; return; }
+            window.__app.upFromTable(`쿠팡 API · ${r.tab}`, r.values, r.from, `쿠팡 API › ${r.tab}`, r.to);
+            const S = window.__app.state(), last = (S.conf || {}).coupangAutoLast || '';
+            const warn = last && r.from <= last ? `<br><b style="color:var(--bad)">⚠️ ${esc(r.from.slice(5))}${r.to !== r.from ? '~' + esc(r.to.slice(5)) : ''} 중 ${esc(last.slice(5))}까지는 이미 매출장으로 뺀 날이에요. 이 미리보기에서 [출고]는 누르지 마세요 (비교만).</b>` : '';
+            out.innerHTML = `${acc}<br>✅ 쿠팡 API로 ${r.values.length - 1}줄 가져왔어요. 아래 표에서 매출장과 수량을 비교해 보세요.${r.missing && r.missing.length ? '<br>⚠️ ' + r.missing.map(esc).join('<br>⚠️ ') : ''}${warn}`;
+            console.log('쿠팡 API 항목 이름', r.fields);
+          } catch (e) { out.textContent = '⚠️ ' + (e.message || e); }
+          finally { b.disabled = false; }
+        });
+      }
       // 네이버 칸: [네이버 API로 가져오기 (테스트)] — 네이버에 직접 물어서 미리보기 (출고 버튼을 누르기 전엔 아무것도 안 바뀜)
       const nvGo = document.getElementById('up-sheet-go');
       if (nvGo && !document.getElementById('web-nvapi')) {
