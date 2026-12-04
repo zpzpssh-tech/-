@@ -2596,7 +2596,8 @@ function renderUpload() {
       <label class="f">${u.mode === 'in' ? '어느 창고로 들어왔나요?' : u.cAttr >= 0 && u.splitN ? '그 밖의 주문은 어디서?' : '어디서 나갔나요?'}<select id="up-loc"><option value="hq"${u.loc === 'hq' ? ' selected' : ''}>본사창고${u.mode === 'in' ? '' : ' (자사 발송)'}</option><option value="fassto"${u.loc === 'fassto' ? ' selected' : ''}>파스토${u.mode === 'in' ? ' (공장에서 바로)' : ' (N배송 주문)'}</option></select></label>
     </div>
     ${u.cName < 0 || u.cQty < 0 ? '<div class="banner">상품명 열과 수량 열을 골라 주세요.</div>' : ''}
-    ${u.mode === 'out' || u.po ? `<div class="banner info" id="up-stats" style="margin:0"></div>` : ''}
+    ${u.pendingOnly ? `<div class="banner info" style="margin:0">자동 입고가 <b>어떤 SKU인지 몰라 넘긴 줄</b>입니다. 줄마다 SKU를 고르고 <b>[연결 저장하고 입고하기]</b>를 누르면, 연결을 기억한 뒤 자동 입고가 바로 다시 돌아 <b>입고 탭 날짜로</b> 본사창고에 넣습니다. 다음부터 같은 상품은 알아서 들어갑니다.</div>`
+      : u.mode === 'out' || u.po ? `<div class="banner info" id="up-stats" style="margin:0"></div>` : ''}
     <p class="small muted" style="margin:0"><b>${esc(u.file)}</b> · 주문 ${fmt(u.rows.length)}줄 → 상품·옵션 ${fmt(groups.length)}종류. <span id="up-unres"></span>
       <b>배수</b> = 주문 1개당 실제로 나가는 SKU 개수 (예: "2개 세트" 옵션이면 2).</p>
     ${u.po ? `<details class="small"${groups.length ? '' : ' open'}><summary><b>읽어 온 내용</b> (입고 탭 그대로, 처음 20줄)</summary><div class="tablebox" style="max-height:260px;margin-top:6px"><table><thead><tr>${u.header.slice(0, -1).map((h, i) => `<th${i === u.cName ? ' style="color:var(--accent)"' : i === u.cQty ? ' style="color:var(--ok)"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${u.rows.slice(0, 20).map((r) => `<tr>${r.slice(0, -1).map((c) => `<td>${esc(String(c).slice(0, 60))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : ''}
@@ -2615,8 +2616,8 @@ function renderUpload() {
       <label class="f"><span><input type="checkbox" id="up-remember"${u.remember ? ' checked' : ''}> 이번에 고른 연결을 기억하기</span></label>
       <span class="grow"></span>
       <span class="muted" id="up-total"></span>
-      ${u.po ? '<button id="up-learn" title="재고는 그대로 두고, 상품 연결과 열 위치만 기억 (지난 입고 탭으로 미리 연결해 둘 때)">연결만 기억 (입고 안 함)</button>' : ''}
-      <button class="primary" id="up-apply" disabled>${u.mode === 'in' ? '재고에 입고하기' : '재고에서 출고하기'}</button>
+      ${u.pendingOnly ? '<button class="primary" id="up-learn">연결 저장하고 입고하기</button>' : u.po ? '<button id="up-learn" title="재고는 그대로 두고, 상품 연결과 열 위치만 기억 (지난 입고 탭으로 미리 연결해 둘 때)">연결만 기억 (입고 안 함)</button>' : ''}
+      <button class="primary" id="up-apply" disabled${u.pendingOnly ? ' hidden' : ''}>${u.mode === 'in' ? '재고에 입고하기' : '재고에서 출고하기'}</button>
     </div>`;
   updateUpload();
 }
@@ -3322,10 +3323,11 @@ $('up-pobox').addEventListener('change', (e) => {
 function renderPoAuto() {
   const box = $('up-poauto'); if (!box) return;
   const c = S.conf || {}, on = c.poAuto === 'on'; let L = null; try { L = c.poAutoLog ? JSON.parse(c.poAutoLog) : null; } catch (e) { L = null; }
-  const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 자동 실행 실패: ${esc(L.error)}</span>` : `마지막 확인 ${esc((L.at || '').slice(5, 16))} · 새 입고 <b>${fmt(L.units || 0)}개</b>${L.pendingCount ? ` · <b style="color:var(--warn)">연결 필요 ${L.pendingCount}줄</b> (위에서 [입고 탭 가져오기]로 연결)` : ''}`) : '아직 자동 실행 기록이 없습니다';
+  const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 자동 실행 실패: ${esc(L.error)}</span>` : `마지막 확인 ${esc((L.at || '').slice(5, 16))} · 새 입고 <b>${fmt(L.units || 0)}개</b>${L.pendingCount ? ` · <b style="color:var(--warn)">연결 필요 ${L.pendingCount}줄</b>` : ''}`) : '아직 자동 실행 기록이 없습니다';
+  const linkBtn = L && !L.error && L.pendingCount && (L.pending || []).length ? `<button class="sm primary" id="up-poauto-link" title="자동 입고가 어떤 SKU인지 몰라 넘긴 줄을 여기서 연결합니다">연결하기 (${L.pendingCount}줄)</button>` : '';
   box.innerHTML = `<b>자동 입고</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? `켜짐 · 1시간마다 · ${md(c.poFrom || '')} 이후 탭` : '꺼짐'}</span>
     <button class="sm ${on ? '' : 'primary'}" id="up-poauto-toggle">${on ? '자동 입고 끄기' : '자동 입고 켜기'}</button>
-    <button class="sm" id="up-poauto-run">지금 확인</button><span class="small grow">${last}</span>`;
+    <button class="sm" id="up-poauto-run">지금 확인</button><span class="small grow">${last}</span>${linkBtn}`;
 }
 $('up-pobox').addEventListener('click', async (e) => {
   if (e.target.id === 'up-poauto-toggle') {
@@ -3336,6 +3338,19 @@ $('up-pobox').addEventListener('click', async (e) => {
     if (on && !confirm(`${md(from)} 이후에 생긴 '날짜 입고' 탭부터 자동으로 본사창고에 입고합니다.\n(그 전 탭은 넣지 않습니다. 날짜가 맞나요?)`)) return;
     if (on) await api('saveConf', { poSheet: norm($('up-po-url').value) || c.poSheet || '', poFrom: from }).catch(() => {});
     try { applyData(await api('setAutoPo', on)); renderPoAuto(); toast(on ? '1시간마다 새 입고 탭을 확인해서 자동으로 넣습니다' : '자동 입고를 껐습니다'); } catch (err) { writeFail(err); }
+  }
+  if (e.target.id === 'up-poauto-link') {
+    let L = null; try { L = JSON.parse((S.conf || {}).poAutoLog || 'null'); } catch (err) { L = null; }
+    const P = (L && L.pending) || [];
+    if (!P.length) { toast('연결할 줄이 없습니다. [지금 확인]을 눌러 다시 확인해 주세요'); return; }
+    const header = ['입고일', '입고 탭', '상품명', '옵션', '입고수량', '열쇠'];
+    S.up = { file: `자동 입고에서 연결 못 한 줄 ${P.length}개${L.pendingCount > P.length ? ` (전체 ${L.pendingCount}줄 중 앞쪽)` : ''}`, source: '자동 입고 · 연결 필요', header,
+      rows: P.map((p, i) => [p.day || '', p.tab || '', p.name || '', p.opt || '', p.qty || 0, 'PEND-' + i]),
+      cName: 2, cOpt: 3, cQty: 4, cPrice: -1, cDate: 0, cStatus: -1, cClaim: -1, cNo: 5, cAttr: -1, cLoc: -1, cMall: -1,
+      po: true, pendingOnly: true, day: '', day2: today(), noCancel: false, splitN: false, mode: 'in', cur: buyCur(), fx: S.fx || '', date: today(), loc: 'hq', pick: {}, mult: {}, remember: true, dupOk: true };
+    renderUpload();
+    $('up-body').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
   }
   if (e.target.id === 'up-poauto-run') {
     if (!guard()) return;
@@ -3519,6 +3534,15 @@ async function poLearn() {
   const maps = []; let left = 0;
   for (const e of upGroups()) { const r = upResolve(e); if (!r.sku) { left++; continue; } maps.push({ id: hash(e.key), key: e.key, sku: r.sku, mult: r.mult }); }
   try {
+    if (u.pendingOnly) {
+      if (!maps.length) { toast('SKU를 하나 이상 골라 주세요'); return; }
+      applyData(await api('saveMaps', maps));
+      toast(`상품 연결 ${maps.length}개를 기억했습니다 · 자동 입고 확인 중…`);
+      const d = await apiRaw('runAutoPo'); applyData(d); S.up = null; renderUpload(); renderPoAuto();
+      const R = d.autoResult || {};
+      toast(`입고 ${fmt(R.units || 0)}개 넣었습니다` + (R.pendingCount ? ` · 아직 연결 필요 ${R.pendingCount}줄` : ''));
+      return;
+    }
     await api('saveConf', { poCols: poColsOf(u) });
     if (maps.length) applyData(await api('saveMaps', maps));
     $('up-po-from').value = (S.conf && S.conf.poFrom) || '2026-11-28'; S.poFromTouched = false;   // 미리보기로 바꾼 날짜는 원래대로
