@@ -3320,10 +3320,25 @@ $('up-pobox').addEventListener('change', (e) => {
   const url = norm(e.target.value); if (!url || url === (S.conf || {}).poSheet) return;
   api('saveConf', { poSheet: url }).then(applyData).then(() => toast('중국 발주서 시트 주소를 저장했습니다')).catch(writeFail);
 });
+/* 자동 입고 한 번 돌리기 (웹판은 구글 자동 처리 담당이 최대 5분 뒤에 처리) — 기다리는 동안 경과 시간 표시, 두 번 누르기 막음 */
+const mmss = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+async function poRunNow() {
+  if (S.poWait) { toast('이미 입고 확인 중입니다 · 잠시만 기다려 주세요'); return null; }
+  S.poWait = { since: Date.now() }; renderPoAuto();
+  const tm = setInterval(() => { const el = $('up-powait-t'); if (el && S.poWait) el.textContent = mmss(Date.now() - S.poWait.since); }, 1000);
+  try { const d = await apiRaw('runAutoPo'); applyData(d); return d; }
+  finally { clearInterval(tm); S.poWait = null; renderPoAuto(); }
+}
 function renderPoAuto() {
   const box = $('up-poauto'); if (!box) return;
   const c = S.conf || {}, on = c.poAuto === 'on'; let L = null; try { L = c.poAutoLog ? JSON.parse(c.poAutoLog) : null; } catch (e) { L = null; }
   const last = L ? (L.error ? `<span style="color:var(--bad)">마지막 자동 실행 실패: ${esc(L.error)}</span>` : `마지막 확인 ${esc((L.at || '').slice(5, 16))} · 새 입고 <b>${fmt(L.units || 0)}개</b>${L.pendingCount ? ` · <b style="color:var(--warn)">연결 필요 ${L.pendingCount}줄</b>` : ''}`) : '아직 자동 실행 기록이 없습니다';
+  const W = S.poWait;
+  if (W) {   // [지금 확인]·[연결 저장하고 입고하기] 뒤 구글 자동 처리 담당의 답을 기다리는 중 → 화면에 계속 보여 줌
+    box.innerHTML = `<b>자동 입고</b> <span class="pill warn">⏳ 입고 처리 중 <b id="up-powait-t">${mmss(Date.now() - W.since)}</b></span>
+      <button class="sm" disabled>확인 중…</button><span class="small grow">${window.DB ? '구글 쪽 <b>자동 처리 담당</b>이 다음 확인 때 처리합니다 (<b>보통 5분 안</b>). 이 화면을 그대로 두면 끝나는 대로 알려 드려요 · 닫아도 요청은 남아서 처리됩니다.' : '발주서 시트를 읽고 입고하는 중입니다 (1분 안팎).'}</span>`;
+    return;
+  }
   const linkBtn = L && !L.error && L.pendingCount && (L.pending || []).length ? `<button class="sm primary" id="up-poauto-link" title="자동 입고가 어떤 SKU인지 몰라 넘긴 줄을 여기서 연결합니다">연결하기 (${L.pendingCount}줄)</button>` : '';
   box.innerHTML = `<b>자동 입고</b> <span class="pill ${on ? 'ok' : 'mute'}">${on ? `켜짐 · 1시간마다 · ${md(c.poFrom || '')} 이후 탭` : '꺼짐'}</span>
     <button class="sm ${on ? '' : 'primary'}" id="up-poauto-toggle">${on ? '자동 입고 끄기' : '자동 입고 켜기'}</button>
@@ -3354,9 +3369,8 @@ $('up-pobox').addEventListener('click', async (e) => {
   }
   if (e.target.id === 'up-poauto-run') {
     if (!guard()) return;
-    e.target.disabled = true; e.target.textContent = '확인 중…';
-    try { const d = await apiRaw('runAutoPo'); applyData(d); renderPoAuto(); const R = d.autoResult || {}; toast(`새 입고 ${fmt(R.units || 0)}개` + (R.pendingCount ? ` · 연결 필요 ${R.pendingCount}줄` : '')); }
-    catch (err) { writeFail(err); } finally { e.target.disabled = false; e.target.textContent = '지금 확인'; }
+    try { const d = await poRunNow(); if (!d) return; const R = d.autoResult || {}; toast(`새 입고 ${fmt(R.units || 0)}개` + (R.pendingCount ? ` · 연결 필요 ${R.pendingCount}줄` : '')); }
+    catch (err) { writeFail(err); }
   }
 });
 $('up-cpbox').addEventListener('click', async (e) => {
@@ -3536,9 +3550,14 @@ async function poLearn() {
   try {
     if (u.pendingOnly) {
       if (!maps.length) { toast('SKU를 하나 이상 골라 주세요'); return; }
+      if (S.poWait) { toast('이미 입고 확인 중입니다 · 잠시만 기다려 주세요'); return; }
+      const b = $('up-learn'); if (b) { b.disabled = true; b.textContent = '저장 중…'; }
       applyData(await api('saveMaps', maps));
-      toast(`상품 연결 ${maps.length}개를 기억했습니다 · 자동 입고 확인 중…`);
-      const d = await apiRaw('runAutoPo'); applyData(d); S.up = null; renderUpload(); renderPoAuto();
+      // 연결 화면은 닫고, 위 '자동 입고' 줄에 진행 상황(경과 시간)을 보여 줌
+      S.up = null; $('up-file').value = ''; renderUpload();
+      $('up-poauto').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      toast(`상품 연결 ${maps.length}개를 기억했습니다 · 입고 처리 중 (보통 5분 안)`);
+      const d = await poRunNow(); if (!d) return;
       const R = d.autoResult || {};
       toast(`입고 ${fmt(R.units || 0)}개 넣었습니다` + (R.pendingCount ? ` · 아직 연결 필요 ${R.pendingCount}줄` : ''));
       return;
@@ -3547,7 +3566,7 @@ async function poLearn() {
     if (maps.length) applyData(await api('saveMaps', maps));
     $('up-po-from').value = (S.conf && S.conf.poFrom) || '2026-11-28'; S.poFromTouched = false;   // 미리보기로 바꾼 날짜는 원래대로
     renderUpload(); toast(`상품 연결 ${maps.length}개를 기억했습니다 (재고는 그대로)` + (left ? ` · 아직 안 고른 ${left}개` : ''));
-  } catch (err) { writeFail(err); }
+  } catch (err) { writeFail(err); if (S.up && S.up.pendingOnly) renderUpload(); }
 }
 const poColsOf = (u) => JSON.stringify({ name: u.header[u.cName] || '', opt: u.cOpt >= 0 ? u.header[u.cOpt] : '', qty: u.header[u.cQty] || '' });
 function setUpMode(mode) {
